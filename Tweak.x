@@ -11,6 +11,33 @@ static void notificationCallback(CFNotificationCenterRef center, void *observer,
 	enabled = (enabledValue)? [enabledValue boolValue] : YES;
 }
 
+static void agaLog(NSString *str) {
+	NSLog(@"[AGAODT] %@", str);
+
+	// in case someone fucked up something and we doesn't know.
+	NSString *path = @"/var/mobile/Documents/agaodt_presist.log";
+	NSFileManager *fm = [NSFileManager defaultManager];
+	if (![fm fileExistsAtPath:path]) {
+		[fm createFileAtPath:path contents:nil attributes:nil];
+	}
+
+	NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
+	[handle seekToEndOfFile];
+	[handle writeData:[str dataUsingEncoding:NSUTF8StringEncoding]];
+	[handle closeFile];
+}
+
+%hook SBSleepWakeHardwareButtonInteraction
+- (void)_performSleep {
+	if (!enabled) {
+		%orig; // normal behaviour
+		return;
+	}
+	agaLog(@"sleep intercepted");
+	// your instructions here
+}
+%end
+
 %ctor {
 	// Set variables on start up
 	notificationCallback(NULL, NULL, NULL, NULL, NULL);
@@ -19,5 +46,7 @@ static void notificationCallback(CFNotificationCenterRef center, void *observer,
 	CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, notificationCallback, (CFStringRef)nsNotificationString, NULL, CFNotificationSuspensionBehaviorCoalesce);
 
 	// Add any personal initializations
+	agaLog(@"loaded");
 
+	%init;
 }
