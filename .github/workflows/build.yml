@@ -1,13 +1,11 @@
 name: Build rootless
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -29,10 +27,16 @@ jobs:
         working-directory: project
         run: |
           gmake package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless \
-            TARGET=iphone:clang:latest:15.0
+            TARGET=iphone:clang:latest:15.0 ARCHS=arm64e
 
       - uses: actions/upload-artifact@v4
         with:
           name: rootless-deb
           path: project/packages/*.deb
           if-no-files-found: error
+
+      - name: Attach package to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" project/packages/*.deb --repo "$GITHUB_REPOSITORY" --clobber
