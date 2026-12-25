@@ -37,6 +37,7 @@ static void notificationCallback(CFNotificationCenterRef center, void *observer,
 
 @interface UIApplication (AGA)
 - (id)_accessibilityFrontMostApplication;
+- (id)screenshotManager;
 @end
 
 @interface SBHomeScreenViewController : UIViewController
@@ -660,6 +661,32 @@ static BOOL agaHandleAutoLock(id source) {
 
 // the side button is half of the screenshot shortcut, so its release must not start the AOD
 static CFTimeInterval agaScreenshotTime;
+// the manager's own flags, to compare a working screenshot with a failing one
+static void agaLogScreenshotState(void) {
+	UIApplication *app = UIApplication.sharedApplication;
+	id manager = [app respondsToSelector:@selector(screenshotManager)] ? [app screenshotManager] : nil;
+	AGALog(@"screenshot state: manager=%@ locked=%d blanked=%d", manager, [[%c(SBLockScreenManager) sharedInstance] isUILocked], agaScreenBlanked());
+	unsigned int count = 0;
+	Ivar *ivars = class_copyIvarList(object_getClass(manager), &count);
+	for (unsigned int i = 0; i < count; i++) {
+		const char *type = ivar_getTypeEncoding(ivars[i]);
+		if (!type) continue;
+		NSString *value = nil;
+		if (type[0] == '@' && type[1] != '?') {
+			id object = object_getIvar(manager, ivars[i]);
+			value = [object isKindOfClass:NSNumber.class] ? [object description] : [NSString stringWithFormat:@"%@ %p", [object class], object];
+		} else if (strchr("BcCiIsSlLqQ", type[0])) {
+			NSUInteger size = 0;
+			NSGetSizeAndAlignment(type, &size, NULL);
+			long long number = 0;
+			memcpy(&number, (const char *)(__bridge void *)manager + ivar_getOffset(ivars[i]), MIN(size, sizeof(number)));
+			value = [NSString stringWithFormat:@"%lld", number];
+		}
+		if (value) AGALog(@"screenshot state: %s=%@", ivar_getName(ivars[i]), value);
+	}
+	free(ivars);
+}
+
 // each step of the path from the buttons to the saved picture, the log shows where it stops
 %hook SBCombinationHardwareButton
 - (void)screenshotGesture:(id)recognizer {
@@ -673,6 +700,19 @@ static CFTimeInterval agaScreenshotTime;
 - (void)performTakeScreenshotAction {
 	AGALog(@"screenshot step 2: button action");
 	agaScreenshotTime = CACurrentMediaTime();
+	agaLogScreenshotState();
+	%orig;
+	AGALog(@"screenshot step 2 returned");
+}
+%end
+
+%hook SpringBoard
+- (void)takeScreenshot {
+	AGALog(@"screenshot step 3: takeScreenshot");
+	%orig;
+}
+- (void)takeScreenshotAndEdit:(BOOL)edit {
+	AGALog(@"screenshot step 4: takeScreenshotAndEdit:%d", edit);
 	%orig;
 }
 %end
@@ -688,8 +728,9 @@ static CFTimeInterval agaScreenshotTime;
 %hook SBScreenshotManager
 - (void)saveScreenshotsWithCompletion:(id)completion {
 	agaScreenshotTime = CACurrentMediaTime();
-	AGALog(@"screenshot requested");
+	AGALog(@"screenshot step 5: manager asked to save");
 	%orig;
+	AGALog(@"screenshot step 5 returned");
 }
 %end
 
@@ -745,7 +786,7 @@ static void agaLogScreenshotMethods(void) {
 	CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, agaDismiss, CFSTR("com.apple.springboard.hasBlankedScreen"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 	AGALog(@"loaded: iOS %@", NSProcessInfo.processInfo.operatingSystemVersionString);
 	// a missing class or method means that hook silently does nothing
-	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidExpire:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidExpire:"], @[@"SBHomeScreenViewController", @"viewDidAppear:"], @[@"SpringBoard", @"frontDisplayDidChange:"], @[@"SBScreenshotManager", @"saveScreenshotsWithCompletion:"], @[@"SBCombinationHardwareButton", @"screenshotGesture:"], @[@"SBCombinationHardwareButtonActions", @"performTakeScreenshotAction"]]) {
+	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidExpire:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidExpire:"], @[@"SBHomeScreenViewController", @"viewDidAppear:"], @[@"SpringBoard", @"frontDisplayDidChange:"], @[@"SBScreenshotManager", @"saveScreenshotsWithCompletion:"], @[@"SBCombinationHardwareButton", @"screenshotGesture:"], @[@"SBCombinationHardwareButtonActions", @"performTakeScreenshotAction"], @[@"SpringBoard", @"takeScreenshot"], @[@"SpringBoard", @"takeScreenshotAndEdit:"]]) {
 		// class_getInstanceMethod, unlike a message to the class, doesn't run +initialize this early
 		if (!class_getInstanceMethod(NSClassFromString(hook[0]), NSSelectorFromString(hook[1]))) AGAError(@"hook target missing: -[%@ %@]", hook[0], hook[1]);
 		else AGALog(@"hook target found: -[%@ %@]", hook[0], hook[1]);
