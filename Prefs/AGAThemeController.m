@@ -169,6 +169,8 @@
 	if ([name isEqualToString:@"picture"]) {
 		PHPickerConfiguration *configuration = [PHPickerConfiguration new];
 		configuration.filter = [PHPickerFilter anyFilterMatchingSubfilters:@[PHPickerFilter.imagesFilter, PHPickerFilter.videosFilter]];
+		// hand over the original file, not a converted copy
+		configuration.preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCurrent;
 		PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
 		picker.delegate = self;
 		picker.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -204,30 +206,47 @@ static NSData *AGAShrink(UIImage *image) {
 		if (media) [extra addEntriesFromDictionary:@{@"media": media, @"kind": kind}];
 		CGFloat width = 180, height = width * image.size.height / MAX(image.size.width, 1);
 		[self->_canvas add:@"picture" frame:CGRectMake(self.view.bounds.size.width / 2 - width / 2, 300, width, height) extra:extra];
+		if ([kind isEqualToString:@"video"]) self->_canvas.sound = YES;
 		AGALog(@"added %@ %@", kind, media);
 	});
 }
 
-// video only, at most 30 s and 720p: no sound, and light enough for SpringBoard
+// at most 30 s, with sound, at the source resolution
 - (void)importVideo:(NSURL *)source {
-	NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"mp4"];
-	NSURL *target = [NSURL fileURLWithPath:[AGA_MEDIA_DIR stringByAppendingPathComponent:name]];
 	AVURLAsset *asset = [AVURLAsset assetWithURL:source];
 	AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
 	AVMutableComposition *composition = [AVMutableComposition composition];
 	AVMutableCompositionTrack *video = [composition addMutableTrackWithMediaType:AVMediaTypeVideo preferredTrackID:kCMPersistentTrackID_Invalid];
+	CMTimeRange range = CMTimeRangeMake(kCMTimeZero, CMTimeMinimum(asset.duration, CMTimeMake(30, 1)));
 	NSError *error = nil;
-	if (!track || ![video insertTimeRange:CMTimeRangeMake(kCMTimeZero, CMTimeMinimum(asset.duration, CMTimeMake(30, 1))) ofTrack:track atTime:kCMTimeZero error:&error]) {
+	if (!track || ![video insertTimeRange:range ofTrack:track atTime:kCMTimeZero error:&error]) {
 		AGAError(@"cannot read video: %@", error);
+		[NSFileManager.defaultManager removeItemAtURL:source error:nil];
 		[self addPicture:nil media:nil kind:@"video"];
 		return;
 	}
 	video.preferredTransform = track.preferredTransform;
-	AVAssetExportSession *export = [AVAssetExportSession exportSessionWithAsset:composition presetName:AVAssetExportPreset1280x720];
+	// first audio track only, a video without sound is still fine
+	AVAssetTrack *sound = [asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
+	if (sound) {
+		AVMutableCompositionTrack *audio = [composition addMutableTrackWithMediaType:AVMediaTypeAudio preferredTrackID:kCMPersistentTrackID_Invalid];
+		CMTimeRange part = CMTimeRangeGetIntersection(range, sound.timeRange);
+		if (![audio insertTimeRange:part ofTrack:sound atTime:part.start error:&error]) {
+			AGAError(@"cannot read audio: %@", error);
+			[composition removeTrack:audio];
+		}
+	}
+	// passthrough copies the streams untouched, re-encoding is only the fallback
+	[self export:composition source:source preset:AVAssetExportPresetPassthrough];
+}
+
+- (void)export:(AVAsset *)composition source:(NSURL *)source preset:(NSString *)preset {
+	NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"mov"];
+	NSURL *target = [NSURL fileURLWithPath:[AGA_MEDIA_DIR stringByAppendingPathComponent:name]];
+	AVAssetExportSession *export = [AVAssetExportSession exportSessionWithAsset:composition presetName:preset];
 	export.outputURL = target;
-	export.outputFileType = AVFileTypeMPEG4;
+	export.outputFileType = AVFileTypeQuickTimeMovie;
 	[export exportAsynchronouslyWithCompletionHandler:^{
-		[NSFileManager.defaultManager removeItemAtURL:source error:nil];
 		UIImage *poster = nil;
 		if (export.status == AVAssetExportSessionStatusCompleted) {
 			AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:[AVURLAsset assetWithURL:target]];
@@ -236,8 +255,15 @@ static NSData *AGAShrink(UIImage *image) {
 			if (frame) poster = [UIImage imageWithCGImage:frame];
 			CGImageRelease(frame);
 		} else {
-			AGAError(@"video export failed: %@", export.error);
+			AGAError(@"video export failed, preset=%@: %@", preset, export.error);
+			[NSFileManager.defaultManager removeItemAtURL:target error:nil];
+			if ([preset isEqualToString:AVAssetExportPresetPassthrough]) {
+				[self export:composition source:source preset:AVAssetExportPresetHighestQuality];
+				return;
+			}
 		}
+		// the composition reads from the source, so it goes only after the last try
+		[NSFileManager.defaultManager removeItemAtURL:source error:nil];
 		[self addPicture:poster media:name kind:@"video"];
 	}];
 }
@@ -288,6 +314,16 @@ static NSData *AGAShrink(UIImage *image) {
 - (void)close {
 	// from the presenter, so an open property sheet goes away too
 	[self.presentingViewController dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+	[super viewDidAppear:animated];
+	_canvas.sound = YES;
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+	[super viewDidDisappear:animated];
+	_canvas.sound = NO;
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle {

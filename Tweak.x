@@ -211,6 +211,7 @@ static void agaSetCap(float cap) {
 	AGALog(@"building AOD view: bounds=%@ hasTheme=%d", NSStringFromCGRect(self.view.bounds), [theme isKindOfClass:NSDictionary.class]);
 	_canvas = [[AGACanvas alloc] initWithFrame:self.view.bounds theme:[theme isKindOfClass:NSDictionary.class] ? theme : @{}];
 	_canvas.userInteractionEnabled = NO;
+	_canvas.sound = YES;
 	[self.view addSubview:_canvas];
 	[self shift];
 	// tap to get back to the lock screen
@@ -244,6 +245,7 @@ static void agaSetCap(float cap) {
 }
 - (void)stop {
 	[_timer invalidate];
+	[_canvas stopMedia];
 }
 @end
 
@@ -584,8 +586,24 @@ static BOOL agaHandleAutoLock(id source) {
 }
 %end
 
+// the side button is half of the screenshot shortcut, so its release must not start the AOD
+static CFTimeInterval agaScreenshotTime;
+
+%hook SBScreenshotManager
+- (void)saveScreenshotsWithCompletion:(id)completion {
+	agaScreenshotTime = CACurrentMediaTime();
+	AGALog(@"screenshot requested");
+	%orig;
+}
+%end
+
 %hook SBSleepWakeHardwareButtonInteraction
 - (void)_performSleep {
+	// stock iOS doesn't sleep on a screenshot either, so do nothing at all
+	if (enabled && agaScreenshotTime > 0 && CACurrentMediaTime() - agaScreenshotTime < 1) {
+		AGALog(@"sleep button ignored: part of a screenshot");
+		return;
+	}
 	AGALog(@"sleep button: enabled=%d aodVisible=%d", enabled, agaWindow != nil);
 	if (!enabled) {
 		%orig; // normal behaviour
@@ -617,8 +635,9 @@ static BOOL agaHandleAutoLock(id source) {
 	CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, agaDismiss, CFSTR("com.apple.springboard.hasBlankedScreen"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 	AGALog(@"loaded: iOS %@", NSProcessInfo.processInfo.operatingSystemVersionString);
 	// a missing class or method means that hook silently does nothing
-	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidExpire:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidExpire:"], @[@"SBHomeScreenViewController", @"viewDidAppear:"], @[@"SpringBoard", @"frontDisplayDidChange:"]]) {
-		if (![NSClassFromString(hook[0]) instancesRespondToSelector:NSSelectorFromString(hook[1])]) AGAError(@"hook target missing: -[%@ %@]", hook[0], hook[1]);
+	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidExpire:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidExpire:"], @[@"SBHomeScreenViewController", @"viewDidAppear:"], @[@"SpringBoard", @"frontDisplayDidChange:"], @[@"SBScreenshotManager", @"saveScreenshotsWithCompletion:"]]) {
+		// class_getInstanceMethod, unlike a message to the class, doesn't run +initialize this early
+		if (!class_getInstanceMethod(NSClassFromString(hook[0]), NSSelectorFromString(hook[1]))) AGAError(@"hook target missing: -[%@ %@]", hook[0], hook[1]);
 		else AGALog(@"hook target found: -[%@ %@]", hook[0], hook[1]);
 	}
 

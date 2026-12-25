@@ -16,6 +16,10 @@ static inline BOOL AGAIsPad(void) {
 - (instancetype)initWithFrame:(CGRect)frame theme:(NSDictionary *)theme;
 - (void)add:(NSString *)type frame:(CGRect)frame extra:(NSDictionary *)extra;
 - (void)save;
+// videos are silent until this is YES, so thumbnails stay quiet
+@property (nonatomic) BOOL sound;
+// pauses every video, for a canvas that is going away
+- (void)stopMedia;
 // Puts the clock, date and widgets back where they started
 - (void)reset;
 @property (nonatomic, strong) NSMutableDictionary *selected;

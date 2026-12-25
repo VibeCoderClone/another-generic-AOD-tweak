@@ -7,6 +7,29 @@ UIColor *AGAColor(uint32_t rgb) {
 	return [UIColor colorWithRed:((rgb >> 16) & 0xff) / 255.0 green:((rgb >> 8) & 0xff) / 255.0 blue:(rgb & 0xff) / 255.0 alpha:1];
 }
 
+#pragma mark - Audio
+
+// the host's own audio session settings, put back when the last canvas goes quiet
+static NSUInteger agaAudioUsers;
+static AVAudioSessionCategory agaOldCategory;
+static AVAudioSessionCategoryOptions agaOldOptions;
+
+// Playback ignores the Ring/Silent switch, mixing leaves other apps' music running
+static void agaAudio(BOOL on) {
+	AVAudioSession *session = AVAudioSession.sharedInstance;
+	NSError *error = nil;
+	if (on) {
+		if (agaAudioUsers++) return;
+		agaOldCategory = session.category;
+		agaOldOptions = session.categoryOptions;
+		if (![session setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionMixWithOthers error:&error] || ![session setActive:YES error:&error]) AGAError(@"cannot start audio: %@", error);
+	} else {
+		if (!agaAudioUsers || --agaAudioUsers) return;
+		if (![session setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:&error]) AGAError(@"cannot stop audio: %@", error);
+		if (![session setCategory:agaOldCategory withOptions:agaOldOptions error:&error]) AGAError(@"cannot restore audio category: %@", error);
+	}
+}
+
 #pragma mark - Element views
 
 // frames are downscaled and capped, because SpringBoard has little memory to spare
@@ -320,7 +343,39 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		return;
 	}
 	view.media = [element[@"kind"] isEqual:@"video"] ? [[AGAVideoView alloc] initWithPath:path] : [[UIImageView alloc] initWithImage:AGAGif(path)];
+	if ([view.media isKindOfClass:AGAVideoView.class]) ((AGAVideoView *)view.media).player.muted = !_sound;
 	[view addSubview:view.media];
+}
+
+- (NSArray<AVQueuePlayer *> *)players {
+	NSMutableArray *players = [NSMutableArray array];
+	for (AGAElementView *view in _views.objectEnumerator) {
+		if ([view.media isKindOfClass:AGAVideoView.class]) [players addObject:((AGAVideoView *)view.media).player];
+	}
+	return players;
+}
+
+- (void)setSound:(BOOL)sound {
+	if (_sound == sound) return;
+	// only touch the audio session when the theme really has a video
+	if (sound) {
+		BOOL video = NO;
+		for (NSDictionary *element in _elements) video |= [element[@"kind"] isEqual:@"video"];
+		if (!video) return;
+		agaAudio(YES);
+	}
+	_sound = sound;
+	for (AVQueuePlayer *player in [self players]) player.muted = !sound;
+	if (!sound) agaAudio(NO);
+}
+
+- (void)stopMedia {
+	for (AVQueuePlayer *player in [self players]) [player pause];
+	self.sound = NO;
+}
+
+- (void)dealloc {
+	if (_sound) agaAudio(NO);
 }
 
 // zoom and offset move the picture inside its frame
