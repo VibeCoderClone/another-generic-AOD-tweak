@@ -1,4 +1,5 @@
 #import "AGACanvas.h"
+#import "AGALog.h"
 
 UIColor *AGAColor(uint32_t rgb) {
 	return [UIColor colorWithRed:((rgb >> 16) & 0xff) / 255.0 green:((rgb >> 8) & 0xff) / 255.0 blue:(rgb & 0xff) / 255.0 alpha:1];
@@ -38,6 +39,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		_widgets = info[@"widgets"];
 		_homeWidth = [info[@"width"] doubleValue];
 		[self addDefaults];
+		AGALog(@"canvas: frame=%@ elements=%lu homeImage=%d widgets=%lu", NSStringFromCGRect(frame), (unsigned long)_elements.count, _home != nil, (unsigned long)_widgets.count);
 		[self addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)]];
 	}
 	return self;

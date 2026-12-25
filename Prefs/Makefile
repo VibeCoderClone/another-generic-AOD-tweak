@@ -4,7 +4,7 @@ include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = AGAODPrefs
 
-AGAODPrefs_FILES = AGAShared.m AGARootController.m AGACanvas.m AGAThemeController.m AGAThemeList.m
+AGAODPrefs_FILES = AGAShared.m AGARootController.m AGACanvas.m AGAThemeController.m AGAThemeList.m AGALog.m
 AGAODPrefs_FRAMEWORKS = UIKit PhotosUI
 AGAODPrefs_PRIVATE_FRAMEWORKS = Preferences
 AGAODPrefs_INSTALL_PATH = /Library/PreferenceBundles

@@ -5,8 +5,8 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = AnotherGenericAODTweak
 
-AnotherGenericAODTweak_FILES = Tweak.x Prefs/AGACanvas.m
-AnotherGenericAODTweak_FRAMEWORKS = UIKit CoreGraphics
+AnotherGenericAODTweak_FILES = Tweak.x Prefs/AGACanvas.m Prefs/AGALog.m
+AnotherGenericAODTweak_FRAMEWORKS = UIKit CoreGraphics QuartzCore
 AnotherGenericAODTweak_CFLAGS = -fobjc-arc
 
 include $(THEOS_MAKE_PATH)/tweak.mk

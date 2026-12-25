@@ -161,13 +161,13 @@
 	if (path.section == 0) return [self switchCell:@"Enabled" subtitle:nil key:@"enabled" fallback:YES];
 	if (path.section == 1) {
 		switch (path.row) {
-			case 0: return [[AGASliderCell alloc] initWithTitle:@"Lower Hz" subtitle:@"When on AOD" key:@"lowerHz" format:@"%d Hz" min:1 max:120 fallback:1];
+			case 0: return [[AGASliderCell alloc] initWithTitle:@"Lower Hz" subtitle:UIScreen.mainScreen.maximumFramesPerSecond > 60 ? @"Cap on AOD, screen minimum applies" : @"Cap on AOD, screen stays 60 Hz" key:@"lowerHz" format:@"%d Hz" min:1 max:120 fallback:1];
 			case 1: return [self switchCell:@"Turn on Low Power Mode" subtitle:@"When on AOD" key:@"lowPower" fallback:NO];
 			case 2: return [self switchCell:@"Anti Burn-in™" subtitle:nil key:@"antiBurnIn" fallback:NO];
 			default: return [[AGASliderCell alloc] initWithTitle:@"Dim screen" subtitle:nil key:@"dim" format:@"%d%%" min:0 max:100 fallback:20];
 		}
 	}
-	if (path.row == 3) return [self switchCell:@"Enable Logging" subtitle:nil key:@"logging" fallback:NO];
+	if (path.row == 3) return [self switchCell:@"Enable Logging" subtitle:@"Verbose, for bug reports" key:@"logging" fallback:NO];
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.textLabel.text = @[@"Dump log", @"Dump sysinfo", @"View verbose log"][path.row];
 	cell.textLabel.textColor = AGAColor(AGA_BLUE);
@@ -184,9 +184,9 @@
 	if (path.row == 1) {
 		struct utsname system;
 		uname(&system);
-		NSString *info = [NSString stringWithFormat:@"Device: %s\niOS: %@\nTweak: 0.0.1\nEnabled: %@\nLower Hz: %@\nLow Power Mode: %@\nAnti Burn-in: %@\nDim: %@%%\n",
+		NSString *info = [NSString stringWithFormat:@"Device: %s\niOS: %@\nTweak: 0.0.1\nEnabled: %@\nLower Hz: %@\nLow Power Mode: %@\nAnti Burn-in: %@\nDim: %@%%\nScreen max: %ld Hz\n",
 			system.machine, NSProcessInfo.processInfo.operatingSystemVersionString, AGAGet(@"enabled", @YES), AGAGet(@"lowerHz", @1),
-			AGAGet(@"lowPower", @NO), AGAGet(@"antiBurnIn", @NO), AGAGet(@"dim", @20)];
+			AGAGet(@"lowPower", @NO), AGAGet(@"antiBurnIn", @NO), AGAGet(@"dim", @20), (long)UIScreen.mainScreen.maximumFramesPerSecond];
 		NSString *file = [NSTemporaryDirectory() stringByAppendingPathComponent:@"agaodt_sysinfo.txt"];
 		[info writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
 		[self share:file from:source];

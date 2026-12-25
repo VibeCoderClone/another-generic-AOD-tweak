@@ -1,4 +1,5 @@
 #import "AGAShared.h"
+#import "AGALog.h"
 #import <Foundation/NSUserDefaults+Private.h>
 
 static NSString *const kDomain = @"org.maberu-studio.another-generic-aod-tweak";
@@ -10,6 +11,8 @@ id AGAGet(NSString *key, id fallback) {
 
 void AGASet(NSString *key, id value) {
 	[[NSUserDefaults standardUserDefaults] setObject:value forKey:key inDomain:kDomain];
+	BOOL plain = !value || [value isKindOfClass:NSNumber.class];
+	AGALog(@"set %@ = %@", key, plain ? value : [NSString stringWithFormat:@"<%@, %lu entries>", [value class], (unsigned long)([value respondsToSelector:@selector(count)] ? [value count] : [value length])]);
 	CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), kChanged, NULL, NULL, YES);
 }
 
