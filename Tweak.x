@@ -187,7 +187,6 @@ static void agaSetCap(float cap) {
 @implementation AGAAODController {
 	AGACanvas *_canvas;
 	NSTimer *_timer;
-	NSUInteger _step;
 }
 - (BOOL)_canShowWhileLocked {
 	return YES;
@@ -203,6 +202,7 @@ static void agaSetCap(float cap) {
 	_canvas = [[AGACanvas alloc] initWithFrame:self.view.bounds theme:[theme isKindOfClass:NSDictionary.class] ? theme : @{}];
 	_canvas.userInteractionEnabled = NO;
 	[self.view addSubview:_canvas];
+	[self shift];
 	// tap to get back to the lock screen
 	[self.view addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)]];
 
@@ -214,13 +214,18 @@ static void agaSetCap(float cap) {
 	}];
 	[NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
 }
+- (void)shift {
+	if (![agaPref(@"antiBurnIn") boolValue]) return;
+	// walk a small square so no pixel stays lit for long
+	static const int offsets[8][2] = {{0, 0}, {6, 0}, {6, 6}, {0, 6}, {-6, 6}, {-6, 0}, {-6, -6}, {0, -6}};
+	// kept between activations, so short ones don't reuse the same pixels
+	static NSUInteger step;
+	step = (step + 1) % 8;
+	_canvas.transform = CGAffineTransformMakeTranslation(offsets[step][0], offsets[step][1]);
+	AGALog(@"anti burn-in: offset=(%d, %d)", offsets[step][0], offsets[step][1]);
+}
 - (void)tick {
-	if ([agaPref(@"antiBurnIn") boolValue]) {
-		// walk a small square so no pixel stays lit for long
-		static const int offsets[8][2] = {{0, 0}, {6, 0}, {6, 6}, {0, 6}, {-6, 6}, {-6, 0}, {-6, -6}, {0, -6}};
-		_step = (_step + 1) % 8;
-		_canvas.transform = CGAffineTransformMakeTranslation(offsets[_step][0], offsets[_step][1]);
-	}
+	[self shift];
 	[_canvas setNeedsDisplay];
 	AGALog(@"tick: offset=(%.0f, %.0f) brightness=%.2f", _canvas.transform.tx, _canvas.transform.ty, UIScreen.mainScreen.brightness);
 }
@@ -235,6 +240,26 @@ static void agaSetCap(float cap) {
 static AGAWindow *agaWindow;
 static CGFloat agaBrightness;
 static BOOL agaTurnedOnLowPower;
+
+// -[UIScreen setBrightness:] had no effect from here, so talk to BackBoardServices directly
+static CFTypeRef agaBrightnessLock; // keeps auto-brightness from undoing the dim
+
+static float agaGetBrightness(void) {
+	float (*get)(void) = (float (*)(void))dlsym(RTLD_DEFAULT, "BKSDisplayBrightnessGetCurrent");
+	return get ? get() : UIScreen.mainScreen.brightness;
+}
+
+static void agaSetBrightness(float level) {
+	void (*set)(float, NSInteger) = (void (*)(float, NSInteger))dlsym(RTLD_DEFAULT, "BKSDisplayBrightnessSet");
+	if (set) set(level, 1);
+	else {
+		AGAError(@"BKSDisplayBrightnessSet not found");
+		UIScreen.mainScreen.brightness = level;
+	}
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		AGALog(@"brightness check: wanted=%.3f actual=%.3f", level, agaGetBrightness());
+	});
+}
 
 static UIViewController *agaCoverSheet(void) {
 	return [[%c(SBCoverSheetPresentationManager) sharedInstance] coverSheetViewController];
@@ -291,7 +316,9 @@ static void agaHide(NSString *reason) {
 	agaWindow.hidden = YES;
 	agaWindow = nil;
 	agaSetCap(0);
-	UIScreen.mainScreen.brightness = agaBrightness;
+	agaSetBrightness(agaBrightness);
+	if (agaBrightnessLock) CFRelease(agaBrightnessLock);
+	agaBrightnessLock = NULL;
 	if (agaTurnedOnLowPower) agaLowPower(NO);
 	agaTurnedOnLowPower = NO;
 	agaKeepAwake(NO);
@@ -324,18 +351,25 @@ static BOOL agaShow(void) {
 
 	// "Dim screen" is how much to take off the current brightness
 	NSNumber *dim = agaPref(@"dim");
-	agaBrightness = UIScreen.mainScreen.brightness;
-	UIScreen.mainScreen.brightness = agaBrightness * (1 - (dim ? dim.doubleValue : 20) / 100);
-	AGALog(@"brightness %.2f -> %.2f (dim=%@)", agaBrightness, UIScreen.mainScreen.brightness, dim);
+	agaBrightness = agaGetBrightness();
+	CFTypeRef (*create)(CFAllocatorRef) = (CFTypeRef (*)(CFAllocatorRef))dlsym(RTLD_DEFAULT, "BKSDisplayBrightnessTransactionCreate");
+	if (create) agaBrightnessLock = create(kCFAllocatorDefault);
+	float target = agaBrightness * (1 - (dim ? dim.floatValue : 20) / 100);
+	AGALog(@"dimming %.3f -> %.3f (dim=%@)", agaBrightness, target, dim);
+	agaSetBrightness(target);
 
-	if ([agaPref(@"lowPower") boolValue] && !NSProcessInfo.processInfo.lowPowerModeEnabled) {
+	BOOL wantLowPower = [agaPref(@"lowPower") boolValue];
+	BOOL alreadyLow = NSProcessInfo.processInfo.lowPowerModeEnabled;
+	AGALog(@"low power: setting=%d alreadyOn=%d", wantLowPower, alreadyLow);
+	if (wantLowPower && !alreadyLow) {
 		agaTurnedOnLowPower = YES;
 		agaLowPower(YES);
 	}
 	agaKeepAwake(YES);
 	// last, so it also covers links created while the window was set up
 	NSNumber *hz = agaPref(@"lowerHz");
-	agaSetCap(MIN(120, MAX(1, hz ? hz.floatValue : 1)));
+	if (UIScreen.mainScreen.maximumFramesPerSecond > 60) agaSetCap(MIN(120, MAX(1, hz ? hz.floatValue : 1)));
+	else AGALog(@"Lower Hz skipped: this screen is fixed at 60 Hz");
 	AGALog(@"AOD shown");
 	return YES;
 }

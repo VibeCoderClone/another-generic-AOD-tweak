@@ -161,7 +161,13 @@
 	if (path.section == 0) return [self switchCell:@"Enabled" subtitle:nil key:@"enabled" fallback:YES];
 	if (path.section == 1) {
 		switch (path.row) {
-			case 0: return [[AGASliderCell alloc] initWithTitle:@"Lower Hz" subtitle:UIScreen.mainScreen.maximumFramesPerSecond > 60 ? @"Cap on AOD, screen minimum applies" : @"Cap on AOD, screen stays 60 Hz" key:@"lowerHz" format:@"%d Hz" min:1 max:120 fallback:1];
+			case 0: {
+				BOOL proMotion = UIScreen.mainScreen.maximumFramesPerSecond > 60;
+				AGASliderCell *cell = [[AGASliderCell alloc] initWithTitle:@"Lower Hz" subtitle:proMotion ? @"Cap on AOD, screen minimum applies" : @"Needs a ProMotion screen" key:@"lowerHz" format:@"%d Hz" min:1 max:120 fallback:1];
+				cell.userInteractionEnabled = proMotion;
+				cell.contentView.alpha = proMotion ? 1 : 0.4;
+				return cell;
+			}
 			case 1: return [self switchCell:@"Turn on Low Power Mode" subtitle:@"When on AOD" key:@"lowPower" fallback:NO];
 			case 2: return [self switchCell:@"Anti Burn-in™" subtitle:nil key:@"antiBurnIn" fallback:NO];
 			default: return [[AGASliderCell alloc] initWithTitle:@"Dim screen" subtitle:nil key:@"dim" format:@"%d%%" min:0 max:100 fallback:20];
