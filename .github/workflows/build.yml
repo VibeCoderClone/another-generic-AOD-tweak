@@ -1,6 +1,9 @@
 name: Build rootless
 
 on:
+  push:
+    branches: [main]
+  workflow_dispatch:
   release:
     types: [published]
 
@@ -44,6 +47,7 @@ jobs:
           if-no-files-found: error
 
       - name: Attach package to release
+        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}

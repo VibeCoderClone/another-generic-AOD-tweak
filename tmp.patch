@@ -1,0 +1,22 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index c1d7ed7..95eade0 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -1,6 +1,9 @@
+ name: Build rootless
+ 
+ on:
++  push:
++    branches: [main]
++  workflow_dispatch:
+   release:
+     types: [published]
+ 
+@@ -44,6 +47,7 @@ jobs:
+           if-no-files-found: error
+ 
+       - name: Attach package to release
++        if: github.event_name == 'release'
+         env:
+           GH_TOKEN: ${{ github.token }}
+           TAG: ${{ github.event.release.tag_name }}
