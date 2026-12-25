@@ -23,11 +23,19 @@ jobs:
       - name: Install Theos
         run: git clone --depth=1 --recursive https://github.com/theos/theos.git "$THEOS"
 
+      # Xcode's SDK has no private Preferences stubs, so use the Theos one
+      - name: Install iOS SDK
+        run: |
+          git clone --depth=1 --filter=blob:none --sparse https://github.com/theos/sdks.git sdks
+          git -C sdks sparse-checkout set iPhoneOS16.5.sdk
+          mkdir -p "$THEOS/sdks"
+          cp -R sdks/iPhoneOS16.5.sdk "$THEOS/sdks/"
+
       - name: Build package
         working-directory: project
         run: |
           gmake package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless \
-            TARGET=iphone:clang:latest:15.0 ARCHS=arm64e
+            TARGET=iphone:clang:16.5:15.0 ARCHS=arm64e
 
       - uses: actions/upload-artifact@v4
         with:

@@ -5,14 +5,17 @@
 static NSString * nsDomainString = @"org.maberu-studio.another-generic-aod-tweak";
 static NSString * nsNotificationString = @"org.maberu-studio.another-generic-aod-tweak/preferences.changed";
 static BOOL enabled;
+static BOOL logging;
 
 static void notificationCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
 	NSNumber * enabledValue = (NSNumber *)[[NSUserDefaults standardUserDefaults] objectForKey:@"enabled" inDomain:nsDomainString];
 	enabled = (enabledValue)? [enabledValue boolValue] : YES;
+	logging = [[[NSUserDefaults standardUserDefaults] objectForKey:@"logging" inDomain:nsDomainString] boolValue];
 }
 
 static void agaLog(NSString *str) {
 	NSLog(@"[AGAODT] %@", str);
+	if (!logging) return;
 
 	// in case someone fucked up something and we doesn't know.
 	NSString *path = @"/var/mobile/Documents/agaodt_presist.log";
@@ -23,7 +26,7 @@ static void agaLog(NSString *str) {
 
 	NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
 	[handle seekToEndOfFile];
-	[handle writeData:[str dataUsingEncoding:NSUTF8StringEncoding]];
+	[handle writeData:[[NSString stringWithFormat:@"%@ %@\n", [NSDate date], str] dataUsingEncoding:NSUTF8StringEncoding]];
 	[handle closeFile];
 }
 

@@ -1,0 +1,328 @@
+#import <Preferences/PSViewController.h>
+#import <sys/utsname.h>
+#import "AGAShared.h"
+#import "AGAThemeController.h"
+
+static UIColor *AGALinkColor(void) {
+	return [UIColor colorWithDynamicProvider:^(UITraitCollection *traits) {
+		return traits.userInterfaceStyle == UIUserInterfaceStyleDark ? UIColor.systemBlueColor : AGAColor(0x0066d6);
+	}];
+}
+
+#pragma mark - Banner
+
+@interface AGABannerView : UIView
+@end
+
+@implementation AGABannerView {
+	CAGradientLayer *_fade;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+	if ((self = [super initWithFrame:frame])) {
+		self.backgroundColor = AGAColor(0x5856d6);
+		self.isAccessibilityElement = YES;
+		self.accessibilityLabel = @"Preview banner";
+		_fade = [CAGradientLayer layer];
+		[self.layer addSublayer:_fade];
+	}
+	return self;
+}
+- (void)layoutSubviews {
+	[super layoutSubviews];
+	UIColor *page = [UIColor.systemGroupedBackgroundColor resolvedColorWithTraitCollection:self.traitCollection];
+	_fade.colors = @[(id)[page colorWithAlphaComponent:0].CGColor, (id)page.CGColor];
+	_fade.frame = CGRectMake(0, self.bounds.size.height * 0.55, self.bounds.size.width, self.bounds.size.height * 0.45);
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+	[super traitCollectionDidChange:previous];
+	[self setNeedsLayout];
+}
+@end
+
+#pragma mark - Slider cell
+
+@interface AGASliderCell : UITableViewCell
+@end
+
+@implementation AGASliderCell {
+	UILabel *_value;
+	NSString *_key, *_format;
+}
+- (instancetype)initWithTitle:(NSString *)title subtitle:(NSString *)subtitle key:(NSString *)key format:(NSString *)format min:(float)min max:(float)max fallback:(int)fallback {
+	if ((self = [super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil])) {
+		_key = key;
+		_format = format;
+		self.selectionStyle = UITableViewCellSelectionStyleNone;
+
+		UILabel *name = [UILabel new];
+		name.text = title;
+		name.font = [UIFont systemFontOfSize:17];
+		UIStackView *names = [[UIStackView alloc] initWithArrangedSubviews:@[name]];
+		names.axis = UILayoutConstraintAxisVertical;
+		if (subtitle) {
+			UILabel *detail = [UILabel new];
+			detail.text = subtitle;
+			detail.font = [UIFont systemFontOfSize:13];
+			detail.textColor = UIColor.secondaryLabelColor;
+			[names addArrangedSubview:detail];
+		}
+		_value = [UILabel new];
+		_value.font = [UIFont systemFontOfSize:17];
+		_value.textColor = UIColor.secondaryLabelColor;
+		_value.textAlignment = NSTextAlignmentRight;
+
+		UISlider *slider = [UISlider new];
+		slider.minimumValue = min;
+		slider.maximumValue = max;
+		slider.value = [AGAGet(key, @(fallback)) intValue];
+		slider.accessibilityLabel = title;
+		[slider addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
+		[slider addTarget:self action:@selector(save:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+		_value.text = [NSString stringWithFormat:_format, (int)slider.value];
+
+		UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[names, _value]];
+		top.alignment = UIStackViewAlignmentCenter;
+		UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[top, slider]];
+		all.axis = UILayoutConstraintAxisVertical;
+		all.spacing = 4;
+		all.translatesAutoresizingMaskIntoConstraints = NO;
+		[self.contentView addSubview:all];
+		UILayoutGuide *margins = self.contentView.layoutMarginsGuide;
+		[NSLayoutConstraint activateConstraints:@[
+			[all.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+			[all.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
+			[all.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:8],
+			[all.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-6],
+		]];
+	}
+	return self;
+}
+- (void)changed:(UISlider *)slider {
+	_value.text = [NSString stringWithFormat:_format, (int)lroundf(slider.value)];
+	if (!slider.isTracking) [self save:slider];
+}
+- (void)save:(UISlider *)slider {
+	AGASet(_key, @(lroundf(slider.value)));
+}
+@end
+
+#pragma mark - Settings page
+
+@interface AGASettingsController : PSViewController <UITableViewDataSource, UITableViewDelegate>
+@end
+
+@implementation AGASettingsController {
+	UITableView *_table;
+}
+- (void)viewDidLoad {
+	[super viewDidLoad];
+	self.title = AGA_TITLE;
+	_table = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
+	_table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+	_table.dataSource = self;
+	_table.delegate = self;
+	[self.view addSubview:_table];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
+	return 3;
+}
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+	return section == 0 ? 1 : 4;
+}
+- (NSString *)headerForSection:(NSInteger)section {
+	return @[@"", @"Performance", @"Get help"][section];
+}
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
+	return section == 0 ? nil : [self headerForSection:section];
+}
+- (void)tableView:(UITableView *)table willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
+	// keep sentence case, as designed
+	UILabel *label = ((UITableViewHeaderFooterView *)view).textLabel;
+	label.text = [self headerForSection:section];
+	label.font = [UIFont systemFontOfSize:13];
+}
+- (UITableViewCell *)switchCell:(NSString *)title subtitle:(NSString *)subtitle key:(NSString *)key fallback:(BOOL)fallback {
+	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+	cell.selectionStyle = UITableViewCellSelectionStyleNone;
+	cell.textLabel.text = title;
+	cell.detailTextLabel.text = subtitle;
+	cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
+	cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+	UISwitch *toggle = [UISwitch new];
+	toggle.on = [AGAGet(key, @(fallback)) boolValue];
+	toggle.accessibilityLabel = title;
+	toggle.accessibilityIdentifier = key;
+	[toggle addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
+	cell.accessoryView = toggle;
+	return cell;
+}
+- (void)toggled:(UISwitch *)toggle {
+	AGASet(toggle.accessibilityIdentifier, @(toggle.on));
+}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+	if (path.section == 0) return [self switchCell:@"Enabled" subtitle:nil key:@"enabled" fallback:YES];
+	if (path.section == 1) {
+		switch (path.row) {
+			case 0: return [[AGASliderCell alloc] initWithTitle:@"Lower Hz" subtitle:@"When on AOD" key:@"lowerHz" format:@"%d Hz" min:1 max:120 fallback:1];
+			case 1: return [self switchCell:@"Turn on Low Power Mode" subtitle:@"When on AOD" key:@"lowPower" fallback:NO];
+			case 2: return [self switchCell:@"Anti Burn-in™" subtitle:nil key:@"antiBurnIn" fallback:NO];
+			default: return [[AGASliderCell alloc] initWithTitle:@"Dim screen" subtitle:nil key:@"dim" format:@"%d%%" min:0 max:100 fallback:20];
+		}
+	}
+	if (path.row == 3) return [self switchCell:@"Enable Logging" subtitle:nil key:@"logging" fallback:NO];
+	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+	cell.textLabel.text = @[@"Dump log", @"Dump sysinfo", @"View verbose log"][path.row];
+	cell.textLabel.textColor = AGALinkColor();
+	cell.accessibilityTraits = UIAccessibilityTraitButton;
+	return cell;
+}
+- (BOOL)tableView:(UITableView *)table shouldHighlightRowAtIndexPath:(NSIndexPath *)path {
+	return path.section == 2 && path.row < 3;
+}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+	[table deselectRowAtIndexPath:path animated:YES];
+	if (path.section != 2 || path.row > 2) return;
+	UIView *source = [table cellForRowAtIndexPath:path];
+	if (path.row == 1) {
+		struct utsname system;
+		uname(&system);
+		NSString *info = [NSString stringWithFormat:@"Device: %s\niOS: %@\nTweak: 0.0.1\nEnabled: %@\nLower Hz: %@\nLow Power Mode: %@\nAnti Burn-in: %@\nDim: %@%%\n",
+			system.machine, NSProcessInfo.processInfo.operatingSystemVersionString, AGAGet(@"enabled", @YES), AGAGet(@"lowerHz", @1),
+			AGAGet(@"lowPower", @NO), AGAGet(@"antiBurnIn", @NO), AGAGet(@"dim", @20)];
+		NSString *file = [NSTemporaryDirectory() stringByAppendingPathComponent:@"agaodt_sysinfo.txt"];
+		[info writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
+		[self share:file from:source];
+		return;
+	}
+	NSString *log = [NSString stringWithContentsOfFile:AGA_LOG_PATH encoding:NSUTF8StringEncoding error:nil];
+	if (!log.length) {
+		UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"No log to show" message:@"Turn on Enable Logging, reproduce the problem, then try again." preferredStyle:UIAlertControllerStyleAlert];
+		[alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+		[self presentViewController:alert animated:YES completion:nil];
+	} else if (path.row == 0) {
+		[self share:AGA_LOG_PATH from:source];
+	} else {
+		UIViewController *viewer = [UIViewController new];
+		viewer.title = @"Log";
+		UITextView *text = [UITextView new];
+		text.editable = NO;
+		text.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
+		text.text = log;
+		viewer.view = text;
+		[self.navigationController pushViewController:viewer animated:YES];
+	}
+}
+- (void)share:(NSString *)file from:(UIView *)source {
+	UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:file]] applicationActivities:nil];
+	share.popoverPresentationController.sourceView = source;
+	share.popoverPresentationController.sourceRect = source.bounds;
+	[self presentViewController:share animated:YES completion:nil];
+}
+@end
+
+#pragma mark - Main page
+
+@interface AGARootController : PSViewController <UITableViewDataSource, UITableViewDelegate>
+@end
+
+@implementation AGARootController {
+	UITableView *_table;
+	UIView *_footer;
+	UIStackView *_credits;
+}
+- (void)viewDidLoad {
+	[super viewDidLoad];
+	self.title = AGA_TITLE;
+	_table = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
+	_table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+	_table.dataSource = self;
+	_table.delegate = self;
+	[self.view addSubview:_table];
+
+	CGFloat height = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? 280 : 202;
+	UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, height + 8)];
+	AGABannerView *banner = [[AGABannerView alloc] initWithFrame:CGRectMake(0, 8, header.bounds.size.width, height)];
+	banner.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+	[header addSubview:banner];
+	_table.tableHeaderView = header;
+
+	UILabel *notice = [self footerLabel:@"(AI) Please notice that AI is heavily used while development this tweak, so if you are not comfortable with it. Im sowwy"];
+	notice.numberOfLines = 0;
+	notice.textAlignment = NSTextAlignmentCenter;
+	[notice.widthAnchor constraintLessThanOrEqualToConstant:292].active = YES;
+	_credits = [[UIStackView alloc] initWithArrangedSubviews:@[
+		[self credit:@"Developed by " AGA_DEVELOPER icon:@"code"],
+		[self credit:@"Designed by " AGA_DESIGNER icon:@"brush"],
+		notice,
+	]];
+	_credits.axis = UILayoutConstraintAxisVertical;
+	_credits.alignment = UIStackViewAlignmentCenter;
+	_credits.spacing = 10;
+	_credits.translatesAutoresizingMaskIntoConstraints = NO;
+	_footer = [UIView new];
+	[_footer addSubview:_credits];
+	[NSLayoutConstraint activateConstraints:@[
+		[_credits.centerXAnchor constraintEqualToAnchor:_footer.centerXAnchor],
+		[_credits.widthAnchor constraintLessThanOrEqualToAnchor:_footer.widthAnchor constant:-32],
+		[_credits.bottomAnchor constraintEqualToAnchor:_footer.bottomAnchor constant:-18],
+	]];
+}
+- (UILabel *)footerLabel:(NSString *)text {
+	UILabel *label = [UILabel new];
+	label.text = text;
+	label.font = [UIFont systemFontOfSize:13];
+	label.textColor = UIColor.secondaryLabelColor;
+	return label;
+}
+- (UIView *)credit:(NSString *)text icon:(NSString *)icon {
+	UIImageView *image = [[UIImageView alloc] initWithImage:[AGAIcon(icon, 14, UIColor.blackColor, 2) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]];
+	image.tintColor = UIColor.secondaryLabelColor;
+	UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[image, [self footerLabel:text]]];
+	row.alignment = UIStackViewAlignmentCenter;
+	row.spacing = 6;
+	return row;
+}
+// Pins the credits to the bottom of the screen, or lets them scroll if there is no room
+- (void)viewDidLayoutSubviews {
+	[super viewDidLayoutSubviews];
+	[_table layoutIfNeeded];
+	CGFloat width = _table.bounds.size.width;
+	CGFloat needed = [_credits systemLayoutSizeFittingSize:CGSizeMake(MIN(width - 32, 292), 0)].height + 36;
+	CGFloat above = CGRectGetMaxY([_table rectForSection:0]);
+	CGFloat visible = _table.bounds.size.height - _table.adjustedContentInset.top - _table.adjustedContentInset.bottom;
+	CGRect frame = CGRectMake(0, 0, width, MAX(needed, visible - above));
+	if (!CGSizeEqualToSize(frame.size, _footer.frame.size) || !_table.tableFooterView) {
+		_footer.frame = frame;
+		_table.tableFooterView = _footer;
+	}
+}
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+	return 2;
+}
+- (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
+	return 35;
+}
+- (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)section {
+	return CGFLOAT_MIN;
+}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+	cell.textLabel.text = path.row == 0 ? @"Theme" : @"Settings";
+	cell.imageView.image = path.row == 0 ? AGATile(@"brush", 0xaf52de) : AGATile(@"sliders", 0x8e8e93);
+	cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+	return cell;
+}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+	[table deselectRowAtIndexPath:path animated:YES];
+	if (path.row == 0) {
+		AGAThemeController *theme = [AGAThemeController new];
+		theme.modalPresentationStyle = UIModalPresentationFullScreen;
+		[self presentViewController:theme animated:YES completion:nil];
+	} else {
+		AGASettingsController *settings = [AGASettingsController new];
+		settings.rootController = self.rootController;
+		settings.parentController = self;
+		[self pushController:settings];
+	}
+}
+@end

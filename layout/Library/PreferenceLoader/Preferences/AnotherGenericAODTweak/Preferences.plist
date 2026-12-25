@@ -4,20 +4,18 @@
 <dict>
 	<key>entry</key>
 	<dict>
+		<key>bundle</key>
+		<string>AGAODPrefs</string>
 		<key>cell</key>
-		<string>PSSwitchCell</string>
-		<key>defaults</key>
-		<string>org.maberu-studio.another-generic-aod-tweak</string>
-		<key>label</key>
-		<string>AnotherGenericAODTweak</string>
-		<key>key</key>
-		<string>enabled</string>
-		<key>default</key>
-		<true/>
+		<string>PSLinkCell</string>
+		<key>detail</key>
+		<string>AGARootController</string>
 		<key>icon</key>
-		<string>/Applications/Preferences.app/icon-table@2x.png</string>
-		<key>PostNotification</key>
-		<string>org.maberu-studio.another-generic-aod-tweak/preferences.changed</string>
+		<string>icon.png</string>
+		<key>isController</key>
+		<true/>
+		<key>label</key>
+		<string>Always On Display</string>
 	</dict>
 </dict>
 </plist>

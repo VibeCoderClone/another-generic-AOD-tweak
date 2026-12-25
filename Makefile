@@ -9,3 +9,6 @@ AnotherGenericAODTweak_FILES = Tweak.x
 AnotherGenericAODTweak_CFLAGS = -fobjc-arc
 
 include $(THEOS_MAKE_PATH)/tweak.mk
+
+SUBPROJECTS += Prefs
+include $(THEOS_MAKE_PATH)/aggregate.mk
