@@ -20,6 +20,7 @@ static id agaPref(NSString *key) {
 static void notificationCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
 	NSNumber * enabledValue = (NSNumber *)agaPref(@"enabled");
 	enabled = (enabledValue)? [enabledValue boolValue] : YES;
+	AGALog(@"preferences: lowerFps=%@ disableFaceID=%@ hideAssistiveTouch=%@", agaPref(@"lowerFps"), agaPref(@"disableFaceID"), agaPref(@"hideAssistiveTouch"));
 	AGALog(@"preferences: enabled=%d lowerHz=%@ lowPower=%@ antiBurnIn=%@ dim=%@ activeTheme=%@ (nil means default)",
 		enabled, agaPref(@"lowerHz"), agaPref(@"lowPower"), agaPref(@"antiBurnIn"), agaPref(@"dim"), agaPref(@"activeTheme"));
 }
@@ -55,6 +56,12 @@ static void notificationCallback(CFNotificationCenterRef center, void *observer,
 - (NSArray *)currentCalls;
 + (instancetype)sharedInstance;
 + (instancetype)batterySaver;
++ (instancetype)sharedInstanceIfExists;
++ (id)disabledIdleTimerDescriptor;
+- (void)resetIdleTimerForReason:(NSString *)reason;
+- (void)_idleTimerPrefsChanged;
+- (void)noteScreenDidTurnOff;
+- (void)noteScreenWillTurnOn;
 @end
 
 static __weak UIViewController *agaHome;
@@ -194,6 +201,9 @@ static void agaSetCap(float cap) {
 - (BOOL)prefersStatusBarHidden {
 	return YES;
 }
+- (BOOL)prefersHomeIndicatorAutoHidden {
+	return YES;
+}
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	self.view.backgroundColor = UIColor.blackColor;
@@ -310,8 +320,80 @@ static void agaLowPower(BOOL on) {
 	});
 }
 
+#pragma mark - While the AOD is up
+
+static NSTimer *agaHeartbeat;
+static BOOL agaFaceIDPaused;
+
+// counts as a touch for SpringBoard's Auto-Lock countdown
+static void agaFakeActivity(void) {
+	id coordinator = [%c(SBIdleTimerGlobalCoordinator) sharedInstanceIfExists];
+	if ([coordinator respondsToSelector:@selector(resetIdleTimerForReason:)]) [coordinator resetIdleTimerForReason:@"AGAODTweak"];
+	else AGAError(@"cannot reset the idle timer (coordinator=%@)", coordinator);
+}
+
+// makes SpringBoard build its idle timer again, which runs the hook below
+static void agaRebuildIdleTimer(void) {
+	id coordinator = [%c(SBIdleTimerGlobalCoordinator) sharedInstanceIfExists];
+	if ([coordinator respondsToSelector:@selector(_idleTimerPrefsChanged)]) [coordinator _idleTimerPrefsChanged];
+	else AGAError(@"cannot rebuild the idle timer (coordinator=%@)", coordinator);
+	agaFakeActivity();
+}
+
+// tells Face ID the screen is off, so it stops its infrared scanning
+static void agaPauseFaceID(void) {
+	if (![agaPref(@"disableFaceID") boolValue]) return;
+	id resource = [%c(SBUIBiometricResource) sharedInstance];
+	if (![resource respondsToSelector:@selector(noteScreenDidTurnOff)]) {
+		AGAError(@"cannot pause Face ID (resource=%@)", resource);
+		return;
+	}
+	[resource noteScreenDidTurnOff];
+	agaFaceIDPaused = YES;
+	AGALog(@"Face ID told the screen is off");
+}
+
+static void agaResumeFaceID(BOOL screenOn) {
+	if (!agaFaceIDPaused) return;
+	agaFaceIDPaused = NO;
+	// if the screen really went off, the system sends this itself on wake
+	if (!screenOn) return;
+	id resource = [%c(SBUIBiometricResource) sharedInstance];
+	if ([resource respondsToSelector:@selector(noteScreenWillTurnOn)]) [resource noteScreenWillTurnOn];
+	else AGAError(@"cannot resume Face ID, lock and wake the phone to restore it");
+	AGALog(@"Face ID resumed");
+}
+
+// AssistiveTouch draws above everything from its own process, so switch the setting itself
+static void agaSetAssistiveTouch(BOOL on) {
+	void *library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW);
+	void (*set)(BOOL) = library ? (void (*)(BOOL))dlsym(library, "_AXSAssistiveTouchSetEnabled") : NULL;
+	if (set) set(on);
+	else AGAError(@"cannot change AssistiveTouch");
+	AGALog(@"AssistiveTouch set to %d", on);
+}
+
+static void agaHideAssistiveTouch(void) {
+	NSNumber *wanted = agaPref(@"hideAssistiveTouch");
+	if (wanted && !wanted.boolValue) return;
+	void *library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW);
+	Boolean (*get)(void) = library ? (Boolean (*)(void))dlsym(library, "_AXSAssistiveTouchEnabled") : NULL;
+	if (!get || !get()) return;
+	// saved first, so a respring during AOD can still turn it back on
+	[[NSUserDefaults standardUserDefaults] setObject:@YES forKey:@"restoreAssistiveTouch" inDomain:nsDomainString];
+	agaSetAssistiveTouch(NO);
+}
+
+static void agaRestoreAssistiveTouch(void) {
+	if (![agaPref(@"restoreAssistiveTouch") boolValue]) return;
+	agaSetAssistiveTouch(YES);
+	[[NSUserDefaults standardUserDefaults] setObject:nil forKey:@"restoreAssistiveTouch" inDomain:nsDomainString];
+}
+
 static void agaHide(NSString *reason) {
 	if (!agaWindow) return;
+	[agaHeartbeat invalidate];
+	agaHeartbeat = nil;
 	[(AGAAODController *)agaWindow.rootViewController stop];
 	agaWindow.hidden = YES;
 	agaWindow = nil;
@@ -322,7 +404,36 @@ static void agaHide(NSString *reason) {
 	if (agaTurnedOnLowPower) agaLowPower(NO);
 	agaTurnedOnLowPower = NO;
 	agaKeepAwake(NO);
+	BOOL screenOn = ![reason isEqualToString:@"screen blanked"];
+	agaResumeFaceID(screenOn);
+	agaRestoreAssistiveTouch();
+	// agaWindow is nil now, so this brings the normal Auto-Lock countdown back
+	if (screenOn) agaRebuildIdleTimer();
 	AGALog(@"AOD hidden, reason=%@ brightness restored to %.2f", reason, agaBrightness);
+}
+
+@interface AGAProbe : NSObject {
+@public
+	NSUInteger frames;
+}
+@end
+@implementation AGAProbe
+- (void)frame:(CADisplayLink *)link {
+	frames++;
+}
+@end
+
+// with logging on, measures how fast a new display link really runs under the cap
+static void agaProbeFps(void) {
+	if (![agaPref(@"logging") boolValue]) return;
+	AGAProbe *probe = [AGAProbe new];
+	CADisplayLink *link = [CADisplayLink displayLinkWithTarget:probe selector:@selector(frame:)];
+	[link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+	float cap = agaCap;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		[link invalidate];
+		AGALog(@"fps probe: %.1f fps over 3 s (cap=%.0f, 0 is off)", probe->frames / 3.0, cap);
+	});
 }
 
 static BOOL agaShow(void) {
@@ -367,9 +478,23 @@ static BOOL agaShow(void) {
 	}
 	agaKeepAwake(YES);
 	// last, so it also covers links created while the window was set up
-	NSNumber *hz = agaPref(@"lowerHz");
-	if (UIScreen.mainScreen.maximumFramesPerSecond > 60) agaSetCap(MIN(120, MAX(1, hz ? hz.floatValue : 1)));
-	else AGALog(@"Lower Hz skipped: this screen is fixed at 60 Hz");
+	// Lower FPS works on any screen (60 is off), Lower Hz only on ProMotion
+	NSNumber *hz = agaPref(@"lowerHz"), *fps = agaPref(@"lowerFps");
+	float cap = fps && fps.floatValue < 60 ? MAX(1, fps.floatValue) : 0;
+	if (UIScreen.mainScreen.maximumFramesPerSecond > 60) {
+		float limit = MIN(120, MAX(1, hz ? hz.floatValue : 1));
+		cap = cap > 0 ? MIN(cap, limit) : limit;
+	}
+	agaSetCap(cap);
+	agaProbeFps();
+
+	agaHideAssistiveTouch();
+	agaPauseFaceID();
+	agaRebuildIdleTimer();
+	agaHeartbeat = [NSTimer scheduledTimerWithTimeInterval:10 repeats:YES block:^(NSTimer *timer) {
+		agaFakeActivity();
+		agaPauseFaceID();
+	}];
 	AGALog(@"AOD shown");
 	return YES;
 }
@@ -390,6 +515,17 @@ static void agaDismiss(CFNotificationCenterRef center, void *observer, CFStringR
 	});
 }
 
+// no dim or Auto-Lock countdown while the AOD is up, whatever Settings or Low Power Mode say
+%hook SBIdleTimerDescriptorFactory
+- (id)idleTimerDescriptorForBehavior:(id)behavior {
+	id descriptor = %orig;
+	if (!agaWindow) return descriptor;
+	AGALog(@"idle timer replaced with the never-lock one");
+	id never = [%c(SBIdleTimerDescriptorFactory) disabledIdleTimerDescriptor];
+	return never ?: descriptor;
+}
+%end
+
 // the power off and SOS sliders must stay reachable
 %hook SBPowerDownViewController
 - (void)viewWillAppear:(BOOL)animated {
@@ -408,6 +544,11 @@ static void agaDismiss(CFNotificationCenterRef center, void *observer, CFStringR
 %end
 
 %hook SpringBoard
+- (void)applicationDidFinishLaunching:(id)application {
+	%orig;
+	// in case SpringBoard restarted while the AOD had it switched off
+	agaRestoreAssistiveTouch();
+}
 - (void)frontDisplayDidChange:(id)display {
 	%orig;
 	AGALog(@"front display changed: %@", [display class]);
@@ -448,7 +589,7 @@ static void agaDismiss(CFNotificationCenterRef center, void *observer, CFStringR
 	CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, agaDismiss, CFSTR("com.apple.springboard.hasBlankedScreen"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 	AGALog(@"loaded: iOS %@", NSProcessInfo.processInfo.operatingSystemVersionString);
 	// a missing class or method means that hook silently does nothing
-	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBHomeScreenViewController", @"viewDidAppear:"], @[@"SpringBoard", @"frontDisplayDidChange:"]]) {
+	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBHomeScreenViewController", @"viewDidAppear:"], @[@"SpringBoard", @"frontDisplayDidChange:"]]) {
 		if (![NSClassFromString(hook[0]) instancesRespondToSelector:NSSelectorFromString(hook[1])]) AGAError(@"hook target missing: -[%@ %@]", hook[0], hook[1]);
 		else AGALog(@"hook target found: -[%@ %@]", hook[0], hook[1]);
 	}

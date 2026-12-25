@@ -123,7 +123,7 @@
 	return 3;
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-	return section == 0 ? 1 : 4;
+	return section == 0 ? 1 : (section == 1 ? 7 : 4);
 }
 - (NSString *)headerForSection:(NSInteger)section {
 	return @[@"", @"Performance", @"Get help"][section];
@@ -168,8 +168,11 @@
 				cell.contentView.alpha = proMotion ? 1 : 0.4;
 				return cell;
 			}
-			case 1: return [self switchCell:@"Turn on Low Power Mode" subtitle:@"When on AOD" key:@"lowPower" fallback:NO];
-			case 2: return [self switchCell:@"Anti Burn-in™" subtitle:nil key:@"antiBurnIn" fallback:NO];
+			case 1: return [[AGASliderCell alloc] initWithTitle:@"Lower FPS" subtitle:@"Redraw limit on AOD, 60 is off" key:@"lowerFps" format:@"%d fps" min:1 max:60 fallback:60];
+			case 2: return [self switchCell:@"Turn on Low Power Mode" subtitle:@"When on AOD" key:@"lowPower" fallback:NO];
+			case 3: return [self switchCell:@"Stop Face ID scanning" subtitle:@"When on AOD" key:@"disableFaceID" fallback:NO];
+			case 4: return [self switchCell:@"Hide AssistiveTouch" subtitle:@"When on AOD" key:@"hideAssistiveTouch" fallback:YES];
+			case 5: return [self switchCell:@"Anti Burn-in™" subtitle:nil key:@"antiBurnIn" fallback:NO];
 			default: return [[AGASliderCell alloc] initWithTitle:@"Dim screen" subtitle:nil key:@"dim" format:@"%d%%" min:0 max:100 fallback:20];
 		}
 	}
@@ -190,9 +193,10 @@
 	if (path.row == 1) {
 		struct utsname system;
 		uname(&system);
-		NSString *info = [NSString stringWithFormat:@"Device: %s\niOS: %@\nTweak: 0.0.1\nEnabled: %@\nLower Hz: %@\nLow Power Mode: %@\nAnti Burn-in: %@\nDim: %@%%\nScreen max: %ld Hz\n",
+		NSString *info = [NSString stringWithFormat:@"Device: %s\niOS: %@\nTweak: 0.0.1\nEnabled: %@\nLower Hz: %@\nLow Power Mode: %@\nAnti Burn-in: %@\nDim: %@%%\nScreen max: %ld Hz\nLower FPS: %@\nStop Face ID: %@\nHide AssistiveTouch: %@\n",
 			system.machine, NSProcessInfo.processInfo.operatingSystemVersionString, AGAGet(@"enabled", @YES), AGAGet(@"lowerHz", @1),
-			AGAGet(@"lowPower", @NO), AGAGet(@"antiBurnIn", @NO), AGAGet(@"dim", @20), (long)UIScreen.mainScreen.maximumFramesPerSecond];
+			AGAGet(@"lowPower", @NO), AGAGet(@"antiBurnIn", @NO), AGAGet(@"dim", @20), (long)UIScreen.mainScreen.maximumFramesPerSecond,
+			AGAGet(@"lowerFps", @60), AGAGet(@"disableFaceID", @NO), AGAGet(@"hideAssistiveTouch", @YES)];
 		NSString *file = [NSTemporaryDirectory() stringByAppendingPathComponent:@"agaodt_sysinfo.txt"];
 		[info writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
 		[self share:file from:source];
