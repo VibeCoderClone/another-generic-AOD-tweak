@@ -369,6 +369,11 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	if (!sound) agaAudio(NO);
 }
 
+- (void)resumeMedia {
+	self.sound = YES;
+	// layout gives each paused player its rate back, hidden and speed included
+	[self setNeedsDisplay];
+}
 - (void)stopMedia {
 	for (AVQueuePlayer *player in [self players]) [player pause];
 	self.sound = NO;

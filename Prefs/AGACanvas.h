@@ -20,6 +20,8 @@ static inline BOOL AGAIsPad(void) {
 @property (nonatomic) BOOL sound;
 // pauses every video, for a canvas that is going away
 - (void)stopMedia;
+// starts them again
+- (void)resumeMedia;
 // Puts the clock, date and widgets back where they started
 - (void)reset;
 @property (nonatomic, strong) NSMutableDictionary *selected;

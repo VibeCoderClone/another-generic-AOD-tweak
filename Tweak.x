@@ -124,6 +124,7 @@ static void agaScheduleCapture(void) {
 #pragma mark - Always On Display
 
 static void agaHide(NSString *reason);
+static BOOL agaCovered; // blanked because something is over the proximity sensor
 
 // seconds without input on the lock screen before the AOD comes back
 static const CFTimeInterval agaIdleDelay = 10;
@@ -207,7 +208,10 @@ static void agaSetCap(float cap) {
 }
 @end
 
+static void agaTapped(void);
+
 @interface AGAAODController : UIViewController
+- (void)setCovered:(BOOL)covered;
 @end
 @implementation AGAAODController {
 	AGACanvas *_canvas;
@@ -259,7 +263,12 @@ static void agaSetCap(float cap) {
 	AGALog(@"tick: offset=(%.0f, %.0f) brightness=%.2f", _canvas.transform.tx, _canvas.transform.ty, UIScreen.mainScreen.brightness);
 }
 - (void)tapped {
-	agaHide(@"tap");
+	agaTapped();
+}
+- (void)setCovered:(BOOL)covered {
+	_canvas.hidden = covered;
+	if (covered) [_canvas stopMedia];
+	else [_canvas resumeMedia];
 }
 - (void)stop {
 	[_timer invalidate];
@@ -294,7 +303,7 @@ static void agaSetBrightness(float level) {
 
 // waking for a notification, the lock transition and Auto-Lock can all set their own brightness
 static void agaEnforceBrightness(void) {
-	if (!agaWindow || agaScreenBlanked()) return;
+	if (!agaWindow || agaCovered || agaScreenBlanked()) return;
 	float current = agaGetBrightness();
 	if (fabsf(current - agaTarget) < 0.005) return;
 	AGALog(@"brightness was changed to %.3f, putting back %.3f", current, agaTarget);
@@ -420,8 +429,103 @@ static void agaRestoreAssistiveTouch(void) {
 	[[NSUserDefaults standardUserDefaults] setObject:nil forKey:@"restoreAssistiveTouch" inDomain:nsDomainString];
 }
 
+#pragma mark - Quiet hours and low battery
+
+// why the AOD must stay off right now, nil if it may show
+static NSString *agaCutoffReason(void) {
+	if ([agaPref(@"quietHours") boolValue]) {
+		NSNumber *start = agaPref(@"quietStart"), *end = agaPref(@"quietEnd");
+		NSInteger from = start ? start.integerValue : 23, to = end ? end.integerValue : 7;
+		NSInteger hour = [NSCalendar.currentCalendar component:NSCalendarUnitHour fromDate:NSDate.date];
+		// the range may run past midnight, equal ends mean no quiet time
+		BOOL quiet = from <= to ? hour >= from && hour < to : hour >= from || hour < to;
+		if (quiet) return @"quiet hours";
+	}
+	NSInteger cutoff = [agaPref(@"batteryCutoff") integerValue];
+	if (cutoff > 0) {
+		UIDevice.currentDevice.batteryMonitoringEnabled = YES;
+		float level = UIDevice.currentDevice.batteryLevel; // -1 when unknown
+		if (level >= 0 && lroundf(level * 100) < cutoff) return @"low battery";
+	}
+	return nil;
+}
+
+// turns the display off the way locking does
+static void agaSleepScreen(void) {
+	[[%c(SBLockScreenManager) sharedInstance] lockUIFromSource:1 withOptions:@{@"SBUILockOptionsForceLockKey": @YES, @"SBUILockOptionsTurnOffScreenFirstKey": @YES}];
+}
+
+#pragma mark - Pocket detection
+
+// seconds between looks at the proximity sensor while the AOD is up
+static const NSTimeInterval agaPocketInterval = 3;
+static NSTimer *agaPocketTimer;
+static NSUInteger agaSession; // tells a late sensor reading that its AOD is gone
+static NSUInteger agaSensorUsers;
+static BOOL agaSensorWasOn;
+
+// powers the sensor just long enough to get one reading
+static void agaReadProximity(void (^done)(BOOL near)) {
+	UIDevice *device = UIDevice.currentDevice;
+	if (agaSensorUsers++ == 0) {
+		agaSensorWasOn = device.proximityMonitoringEnabled;
+		device.proximityMonitoringEnabled = YES;
+	}
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		// reads back NO on a device without the sensor
+		BOOL working = device.proximityMonitoringEnabled;
+		BOOL near = working && device.proximityState;
+		if (!working) AGAError(@"proximity monitoring could not be turned on");
+		if (--agaSensorUsers == 0) device.proximityMonitoringEnabled = agaSensorWasOn;
+		done(near);
+	});
+}
+
+// the AOD stays up underneath, so it is back as soon as the sensor is clear
+static void agaSetCovered(BOOL covered) {
+	if (!agaWindow || covered == agaCovered) return;
+	agaCovered = covered;
+	[(AGAAODController *)agaWindow.rootViewController setCovered:covered];
+	void (*blank)(BOOL) = (void (*)(BOOL))dlsym(RTLD_DEFAULT, "BKSDisplayServicesSetScreenBlanked");
+	if (blank) blank(covered);
+	else AGAError(@"BKSDisplayServicesSetScreenBlanked not found, dimming to zero instead");
+	if (!covered) agaSetBrightness(agaTarget);
+	else if (!blank) agaSetBrightness(0);
+	AGALog(@"proximity: covered=%d", covered);
+}
+
+static void agaPocketCheck(void) {
+	if (![agaPref(@"pocketDetection") boolValue]) {
+		agaSetCovered(NO);
+		return;
+	}
+	NSUInteger session = agaSession;
+	agaReadProximity(^(BOOL near) {
+		if (session == agaSession) agaSetCovered(near);
+	});
+}
+
+// a tap from inside a pocket must not wake anything, even between two checks
+static void agaTapped(void) {
+	if (![agaPref(@"pocketDetection") boolValue]) {
+		agaHide(@"tap");
+		return;
+	}
+	NSUInteger session = agaSession;
+	agaReadProximity(^(BOOL near) {
+		if (session != agaSession) return;
+		if (near) agaSetCovered(YES);
+		else agaHide(@"tap");
+	});
+}
+
 static void agaHide(NSString *reason) {
 	if (!agaWindow) return;
+	// never leave the display blanked behind us
+	agaSetCovered(NO);
+	agaSession++;
+	[agaPocketTimer invalidate];
+	agaPocketTimer = nil;
 	[agaHeartbeat invalidate];
 	agaHeartbeat = nil;
 	[(AGAAODController *)agaWindow.rootViewController stop];
@@ -469,6 +573,11 @@ static void agaProbeFps(void) {
 }
 
 static BOOL agaShow(void) {
+	NSString *cutoff = agaCutoffReason();
+	if (cutoff) {
+		AGALog(@"AOD not shown: %@", cutoff);
+		return NO;
+	}
 	// leave the button alone during calls
 	if ([[[%c(TUCallCenter) sharedInstance] currentCalls] count]) {
 		AGALog(@"AOD not shown: call in progress");
@@ -527,6 +636,12 @@ static BOOL agaShow(void) {
 		agaFakeActivity();
 		agaPauseFaceID();
 	}];
+	// once now, for a phone that is already in the pocket
+	agaPocketCheck();
+	agaPocketTimer = [NSTimer timerWithTimeInterval:agaPocketInterval repeats:YES block:^(NSTimer *timer) {
+		agaPocketCheck();
+	}];
+	[NSRunLoop.mainRunLoop addTimer:agaPocketTimer forMode:NSRunLoopCommonModes];
 	AGALog(@"AOD shown");
 	return YES;
 }
@@ -563,7 +678,14 @@ static BOOL agaCameraVisible(UIViewController *controller) {
 // runs every second. Doesn't rely on SpringBoard's idle timer to bring the AOD back
 static void agaWatch(void) {
 	if (agaWindow) {
-		agaEnforceBrightness();
+		// quiet hours can start, or the battery run low, while the AOD is up
+		NSString *cutoff = agaCutoffReason();
+		if (cutoff) {
+			agaHide(cutoff);
+			agaSleepScreen();
+		} else {
+			agaEnforceBrightness();
+		}
 		return;
 	}
 	CFTimeInterval now = CACurrentMediaTime();

@@ -1,6 +1,6 @@
 Package: org.maberu-studio.another-generic-aod-tweak
 Name: Another Generic AOD Tweak
-Version: 0.0.1
+Version: 0.1.1
 Architecture: iphoneos-arm
 Description: An awesome MobileSubstrate tweak!
 Maintainer: Maberu Studio

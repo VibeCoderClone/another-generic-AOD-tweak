@@ -103,6 +103,29 @@
 }
 @end
 
+#pragma mark - Scripting page
+
+// placeholder until the design canvas for scripting exists
+@interface AGAScriptingController : AGAPage
+@end
+
+@implementation AGAScriptingController
+- (void)viewDidLoad {
+	[super viewDidLoad];
+	self.title = @"Scripting (Lua)";
+	UILabel *label = [UILabel new];
+	label.text = @"Lua scripting is coming soon.";
+	label.font = [UIFont systemFontOfSize:15];
+	label.textColor = UIColor.secondaryLabelColor;
+	label.translatesAutoresizingMaskIntoConstraints = NO;
+	[self.view addSubview:label];
+	[NSLayoutConstraint activateConstraints:@[
+		[label.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+		[label.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
+	]];
+}
+@end
+
 #pragma mark - Settings page
 
 @interface AGASettingsController : AGAPage <UITableViewDataSource, UITableViewDelegate>
@@ -121,13 +144,13 @@
 	[self.view addSubview:_table];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
-	return 3;
+	return 5;
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-	return section == 0 ? 1 : (section == 1 ? 7 : 5);
+	return [@[@1, @7, @5, @1, @5][section] integerValue];
 }
 - (NSString *)headerForSection:(NSInteger)section {
-	return @[@"", @"Performance", @"Get help"][section];
+	return @[@"", @"Performance", @"Power saving", @"Experimental", @"Get help"][section];
 }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
 	return section == 0 ? nil : [self headerForSection:section];
@@ -177,6 +200,24 @@
 			default: return [[AGASliderCell alloc] initWithTitle:@"Dim screen" subtitle:nil key:@"dim" format:@"%d%%" min:0 max:100 fallback:20];
 		}
 	}
+	if (path.section == 2) {
+		switch (path.row) {
+			case 0: return [self switchCell:@"Pocket detection" subtitle:@"Screen off when covered or face down" key:@"pocketDetection" fallback:NO];
+			case 1: return [[AGASliderCell alloc] initWithTitle:@"Low battery cutoff" subtitle:@"No AOD below this level, 0 is off" key:@"batteryCutoff" format:@"%d%%" min:0 max:100 fallback:0];
+			case 2: return [self switchCell:@"Quiet hours" subtitle:@"No AOD during these hours" key:@"quietHours" fallback:NO];
+			case 3: return [[AGASliderCell alloc] initWithTitle:@"Quiet from" subtitle:nil key:@"quietStart" format:@"%02d:00" min:0 max:23 fallback:23];
+			default: return [[AGASliderCell alloc] initWithTitle:@"Quiet until" subtitle:nil key:@"quietEnd" format:@"%02d:00" min:0 max:23 fallback:7];
+		}
+	}
+	if (path.section == 3) {
+		UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+		cell.textLabel.text = @"Scripting (Lua)";
+		cell.detailTextLabel.text = @"Coming soon";
+		cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
+		cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+		cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+		return cell;
+	}
 	if (path.row == 4) return [self switchCell:@"Enable Logging" subtitle:@"Verbose, for bug reports" key:@"logging" fallback:NO];
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.textLabel.text = @[@"Dump log", @"Dump sysinfo", @"View verbose log", @"Wipe log"][path.row];
@@ -185,11 +226,18 @@
 	return cell;
 }
 - (BOOL)tableView:(UITableView *)table shouldHighlightRowAtIndexPath:(NSIndexPath *)path {
-	return path.section == 2 && path.row < 4;
+	return path.section == 3 || (path.section == 4 && path.row < 4);
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
 	[table deselectRowAtIndexPath:path animated:YES];
-	if (path.section != 2 || path.row > 3) return;
+	if (path.section == 3) {
+		AGAScriptingController *scripting = [AGAScriptingController new];
+		scripting.rootController = self.rootController;
+		scripting.parentController = self;
+		[self pushController:scripting];
+		return;
+	}
+	if (path.section != 4 || path.row > 3) return;
 	if (path.row == 3) {
 		[self confirmWipeLog];
 		return;
@@ -198,10 +246,11 @@
 	if (path.row == 1) {
 		struct utsname system;
 		uname(&system);
-		NSString *info = [NSString stringWithFormat:@"Device: %s\niOS: %@\nTweak: 0.0.1\nEnabled: %@\nLower Hz: %@\nLow Power Mode: %@\nAnti Burn-in: %@\nDim: %@%%\nScreen max: %ld Hz\nLower FPS: %@\nStop Face ID: %@\nHide AssistiveTouch: %@\n",
+		NSString *info = [NSString stringWithFormat:@"Device: %s\niOS: %@\nTweak: 0.1.1\nEnabled: %@\nLower Hz: %@\nLow Power Mode: %@\nAnti Burn-in: %@\nDim: %@%%\nScreen max: %ld Hz\nLower FPS: %@\nStop Face ID: %@\nHide AssistiveTouch: %@\nPocket detection: %@\nBattery cutoff: %@%%\nQuiet hours: %@ (%@:00 to %@:00)\n",
 			system.machine, NSProcessInfo.processInfo.operatingSystemVersionString, AGAGet(@"enabled", @YES), AGAGet(@"lowerHz", @1),
 			AGAGet(@"lowPower", @NO), AGAGet(@"antiBurnIn", @NO), AGAGet(@"dim", @20), (long)UIScreen.mainScreen.maximumFramesPerSecond,
-			AGAGet(@"lowerFps", @60), AGAGet(@"disableFaceID", @NO), AGAGet(@"hideAssistiveTouch", @YES)];
+			AGAGet(@"lowerFps", @60), AGAGet(@"disableFaceID", @NO), AGAGet(@"hideAssistiveTouch", @YES),
+			AGAGet(@"pocketDetection", @NO), AGAGet(@"batteryCutoff", @0), AGAGet(@"quietHours", @NO), AGAGet(@"quietStart", @23), AGAGet(@"quietEnd", @7)];
 		NSString *file = [NSTemporaryDirectory() stringByAppendingPathComponent:@"agaodt_sysinfo.txt"];
 		[info writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
 		[self share:file from:source];
