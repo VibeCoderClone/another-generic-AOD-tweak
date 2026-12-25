@@ -37,6 +37,11 @@ static void notificationCallback(CFNotificationCenterRef center, void *observer,
 
 @interface UIApplication (AGA)
 - (id)_accessibilityFrontMostApplication;
+- (id)screenshotManager;
+@end
+
+@interface SBScreenshotManager : NSObject
+- (void)saveScreenshotsWithCompletion:(id)completion;
 @end
 
 @interface SBHomeScreenViewController : UIViewController
@@ -465,6 +470,9 @@ static void agaProbeFps(void) {
 	});
 }
 
+// screenshots are only worked around once the AOD has been up since the last respring
+static BOOL agaAODUsed;
+
 static BOOL agaShow(void) {
 	// leave the button alone during calls
 	if ([[[%c(TUCallCenter) sharedInstance] currentCalls] count]) {
@@ -487,6 +495,7 @@ static BOOL agaShow(void) {
 	agaWindow.windowLevel = 2050;
 	agaWindow.rootViewController = [AGAAODController new];
 	agaWindow.hidden = NO;
+	agaAODUsed = YES;
 	AGALog(@"window up: scene=%@ level=%.0f", scene, agaWindow.windowLevel);
 
 	// "Dim screen" is how much to take off the current brightness
@@ -651,6 +660,10 @@ static BOOL agaHandleAutoLock(id source) {
 	agaLastActivity = CACurrentMediaTime();
 	%orig;
 }
+- (void)takeScreenshotAndEdit:(BOOL)edit {
+	AGALog(@"screenshot step 3: SpringBoard asked, edit=%d", edit);
+	%orig;
+}
 - (void)frontDisplayDidChange:(id)display {
 	%orig;
 	AGALog(@"front display changed: %@", [display class]);
@@ -660,9 +673,57 @@ static BOOL agaHandleAutoLock(id source) {
 
 // the side button is half of the screenshot shortcut, so its release must not start the AOD
 static CFTimeInterval agaScreenshotTime;
+// last time the request got as far as saving
+static CFTimeInterval agaSaveTime;
+static BOOL agaFallbackPending;
+
+// if iOS sees the buttons but drops the request after the AOD, hand it to the screenshot manager ourselves
+static void agaExpectScreenshot(void) {
+	CFTimeInterval pressed = CACurrentMediaTime();
+	agaScreenshotTime = pressed;
+	if (!agaAODUsed || agaFallbackPending) return;
+	agaFallbackPending = YES;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		agaFallbackPending = NO;
+		if (agaSaveTime >= pressed - 0.1 || agaScreenBlanked()) return;
+		SBScreenshotManager *manager = [UIApplication.sharedApplication respondsToSelector:@selector(screenshotManager)] ? [UIApplication.sharedApplication screenshotManager] : nil;
+		if (![manager respondsToSelector:@selector(saveScreenshotsWithCompletion:)]) {
+			AGAError(@"screenshot was dropped and there is no screenshot manager");
+			return;
+		}
+		AGALog(@"screenshot was dropped by iOS, saving it directly");
+		[manager saveScreenshotsWithCompletion:^{}];
+	});
+}
+
+// each step of the path from the buttons to the saved picture, the log shows where it stops
+%hook SBCombinationHardwareButton
+- (void)screenshotGesture:(id)recognizer {
+	AGALog(@"screenshot step 1: buttons recognized, state=%ld aodVisible=%d", [recognizer isKindOfClass:UIGestureRecognizer.class] ? (long)[(UIGestureRecognizer *)recognizer state] : -1L, agaWindow != nil);
+	agaExpectScreenshot();
+	%orig;
+}
+%end
+
+%hook SBCombinationHardwareButtonActions
+- (void)performTakeScreenshotAction {
+	AGALog(@"screenshot step 2: button action");
+	agaExpectScreenshot();
+	%orig;
+}
+%end
+
+%hook SSScreenCaptureAbilityCheck
+- (BOOL)isAbleToTakeScreenshots {
+	BOOL able = %orig;
+	AGALog(@"screenshot check: allowed=%d", able);
+	return able;
+}
+%end
 
 %hook SBScreenshotManager
 - (void)saveScreenshotsWithCompletion:(id)completion {
+	agaSaveTime = CACurrentMediaTime();
 	agaScreenshotTime = CACurrentMediaTime();
 	AGALog(@"screenshot requested");
 	%orig;
@@ -707,7 +768,7 @@ static CFTimeInterval agaScreenshotTime;
 	CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, agaDismiss, CFSTR("com.apple.springboard.hasBlankedScreen"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 	AGALog(@"loaded: iOS %@", NSProcessInfo.processInfo.operatingSystemVersionString);
 	// a missing class or method means that hook silently does nothing
-	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidExpire:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidExpire:"], @[@"SBHomeScreenViewController", @"viewDidAppear:"], @[@"SpringBoard", @"frontDisplayDidChange:"], @[@"SBScreenshotManager", @"saveScreenshotsWithCompletion:"]]) {
+	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidExpire:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidExpire:"], @[@"SBHomeScreenViewController", @"viewDidAppear:"], @[@"SpringBoard", @"frontDisplayDidChange:"], @[@"SBScreenshotManager", @"saveScreenshotsWithCompletion:"], @[@"SBCombinationHardwareButton", @"screenshotGesture:"], @[@"SBCombinationHardwareButtonActions", @"performTakeScreenshotAction"], @[@"SpringBoard", @"takeScreenshotAndEdit:"]]) {
 		// class_getInstanceMethod, unlike a message to the class, doesn't run +initialize this early
 		if (!class_getInstanceMethod(NSClassFromString(hook[0]), NSSelectorFromString(hook[1]))) AGAError(@"hook target missing: -[%@ %@]", hook[0], hook[1]);
 		else AGALog(@"hook target found: -[%@ %@]", hook[0], hook[1]);
