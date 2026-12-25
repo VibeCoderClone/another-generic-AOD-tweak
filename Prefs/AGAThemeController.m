@@ -1,17 +1,21 @@
 #import <PhotosUI/PhotosUI.h>
 #import "AGAThemeController.h"
 #import "AGAShared.h"
+#import "AGAInspector.h"
+#import "AGALog.h"
+#import <AVFoundation/AVFoundation.h>
 
 #pragma mark - Editor
 
-@interface AGAThemeController () <PHPickerViewControllerDelegate>
+@interface AGAThemeController () <PHPickerViewControllerDelegate, UIGestureRecognizerDelegate>
 @end
 
 @implementation AGAThemeController {
 	AGACanvas *_canvas;
-	UIView *_toolbar, *_panel;
-	UIButton *_done;
-	UILabel *_timeLabel, *_dateLabel;
+	UIView *_toolbar;
+	UIButton *_done, *_fit;
+	CGFloat _zoom;
+	CGPoint _pan;
 	NSMutableArray<UIButton *> *_tools;
 	CGPoint _toolbarOffset;
 	NSDictionary *_initial;
@@ -53,7 +57,15 @@
 	_canvas = [[AGACanvas alloc] initWithFrame:self.view.bounds theme:_initial];
 	_canvas.changed = _changed;
 	self.view.tintColor = AGAColor(AGA_BLUE);
-	_canvas.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+	_zoom = 1;
+	// two fingers zoom and pan, one finger keeps editing
+	UIPinchGestureRecognizer *pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinched:)];
+	UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panned:)];
+	pan.minimumNumberOfTouches = 2;
+	for (UIGestureRecognizer *gesture in @[pinch, pan]) {
+		gesture.delegate = self;
+		[_canvas addGestureRecognizer:gesture];
+	}
 	__weak __typeof__(self) weakSelf = self;
 	_canvas.wantsText = ^(CGPoint point) { [weakSelf askTextAt:point]; };
 	[self.view addSubview:_canvas];
@@ -90,49 +102,42 @@
 	}
 	_tools.firstObject.backgroundColor = [UIColor colorWithWhite:1 alpha:0.14];
 	[self.view addSubview:_toolbar];
-	[self buildPanel];
+	_fit = [self button:CGRectZero title:@"Reset zoom" in:self.view action:@selector(fit)];
+	_fit.titleLabel.font = [UIFont systemFontOfSize:15];
+	_fit.hidden = YES;
 }
 
-- (void)buildPanel {
-	_panel = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 312, 274)];
-	_panel.backgroundColor = AGAColor(0x1c1c1e);
-	_panel.layer.cornerRadius = 16;
-	_panel.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
-	_panel.hidden = YES;
-	[self label:CGRectMake(20, 20, 200, 24) text:@"Property" color:AGAColor(AGA_TEXT) in:_panel].font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)first shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)second {
+	return ![second isKindOfClass:UILongPressGestureRecognizer.class];
+}
 
-	NSArray *colors = @[@AGA_ORANGE, @AGA_PINK, @AGA_GREEN, @AGA_BLUE_FILL];
-	NSArray *colorNames = @[@"Orange", @"Pink", @"Green", @"Blue"];
-	for (NSUInteger i = 0; i < colors.count; i++) {
-		UIButton *swatch = [self button:CGRectMake(20 + i * 60, 58, 44, 44) title:nil in:_panel action:@selector(pickColor:)];
-		swatch.backgroundColor = AGAColor([colors[i] unsignedIntValue]);
-		swatch.layer.cornerRadius = 12;
-		swatch.tag = [colors[i] integerValue];
-		swatch.accessibilityLabel = colorNames[i];
-	}
+- (void)applyZoom {
+	CGSize size = self.view.bounds.size;
+	CGFloat x = size.width * (_zoom - 1) / 2, y = size.height * (_zoom - 1) / 2;
+	_pan = CGPointMake(MIN(x, MAX(-x, _pan.x)), MIN(y, MAX(-y, _pan.y)));
+	_canvas.transform = CGAffineTransformIdentity;
+	_canvas.bounds = self.view.bounds;
+	_canvas.center = CGPointMake(size.width / 2 + _pan.x, size.height / 2 + _pan.y);
+	_canvas.transform = CGAffineTransformMakeScale(_zoom, _zoom);
+	_fit.hidden = _zoom <= 1;
+}
 
-	for (int row = 0; row < 2; row++) {
-		CGFloat y = 116 + row * 58;
-		NSString *name = row ? @"Date size" : @"Time size";
-		[self label:CGRectMake(20, y, 100, 44) text:name color:AGAColor(0x8e8e93) in:_panel];
-		UILabel *value = [self label:CGRectMake(204, y, 32, 44) text:nil color:AGAColor(AGA_TEXT) in:_panel];
-		value.textAlignment = NSTextAlignmentCenter;
-		value.adjustsFontSizeToFitWidth = YES;
-		if (row) _dateLabel = value; else _timeLabel = value;
-		for (int side = 0; side < 2; side++) {
-			UIButton *step = [self button:CGRectMake(side ? 248 : 148, y, 44, 44) title:side ? @"+" : @"−" in:_panel action:@selector(step:)];
-			step.backgroundColor = AGAColor(0x2c2c2e);
-			step.layer.cornerRadius = 10;
-			step.tag = (side ? 1 : -1) * (row + 1);
-			step.accessibilityLabel = [name stringByAppendingString:side ? @" larger" : @" smaller"];
-		}
-	}
-	UIButton *reset = [self button:CGRectMake(20, 226, 272, 40) title:@"Reset clock, date and widgets" in:_panel action:@selector(reset)];
-	reset.titleLabel.font = [UIFont systemFontOfSize:15];
-	reset.backgroundColor = AGAColor(0x2c2c2e);
-	reset.layer.cornerRadius = 10;
-	[self refreshValues];
-	[self.view addSubview:_panel];
+- (void)pinched:(UIPinchGestureRecognizer *)pinch {
+	_zoom = MIN(5, MAX(1, _zoom * pinch.scale));
+	pinch.scale = 1;
+	[self applyZoom];
+}
+
+- (void)panned:(UIPanGestureRecognizer *)pan {
+	CGPoint move = [pan translationInView:self.view];
+	[pan setTranslation:CGPointZero inView:self.view];
+	_pan = CGPointMake(_pan.x + move.x, _pan.y + move.y);
+	[self applyZoom];
+}
+
+- (void)fit {
+	_zoom = 1;
+	[self applyZoom];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -140,7 +145,8 @@
 	CGSize size = self.view.bounds.size;
 	_done.frame = CGRectMake(12, self.view.safeAreaInsets.top, 64, 44);
 	_toolbar.center = CGPointMake(size.width / 2 + _toolbarOffset.x, size.height - 58 + _toolbarOffset.y);
-	_panel.center = CGPointMake(size.width / 2, size.height - 88 - 137);
+	_fit.frame = CGRectMake(size.width - 112, self.view.safeAreaInsets.top, 100, 44);
+	[self applyZoom];
 	[_canvas setNeedsDisplay];
 }
 
@@ -157,22 +163,12 @@
 - (void)pick:(UIButton *)button {
 	NSString *name = button.accessibilityIdentifier;
 	if ([name isEqualToString:@"sliders"]) {
-		BOOL show = _panel.hidden;
-		_panel.hidden = !show;
-		if (show) {
-			_panel.alpha = 0;
-			_panel.transform = CGAffineTransformMakeTranslation(0, 8);
-			[UIView animateWithDuration:0.25 animations:^{
-				self->_panel.alpha = 1;
-				self->_panel.transform = CGAffineTransformIdentity;
-			}];
-		}
+		[AGAInspector presentFrom:self canvas:_canvas];
 		return;
 	}
-	_panel.hidden = YES;
 	if ([name isEqualToString:@"picture"]) {
 		PHPickerConfiguration *configuration = [PHPickerConfiguration new];
-		configuration.filter = [PHPickerFilter imagesFilter];
+		configuration.filter = [PHPickerFilter anyFilterMatchingSubfilters:@[PHPickerFilter.imagesFilter, PHPickerFilter.videosFilter]];
 		PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
 		picker.delegate = self;
 		picker.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -183,24 +179,94 @@
 	_canvas.tool = name;
 }
 
+// shrunk, because photos and posters are stored in preferences
+static NSData *AGAShrink(UIImage *image) {
+	CGFloat scale = MIN(1, 800 / MAX(image.size.width, image.size.height));
+	UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat new];
+	format.scale = 1;
+	format.opaque = YES;
+	CGSize size = CGSizeMake(floor(image.size.width * scale), floor(image.size.height * scale));
+	return [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] JPEGDataWithCompressionQuality:0.7 actions:^(UIGraphicsImageRendererContext *context) {
+		[image drawInRect:(CGRect){CGPointZero, size}];
+	}];
+}
+
+- (void)addPicture:(UIImage *)image media:(NSString *)media kind:(NSString *)kind {
+	dispatch_async(dispatch_get_main_queue(), ^{
+		if (!image) {
+			AGAError(@"import failed, kind=%@", kind);
+			UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Couldn't import that file" message:nil preferredStyle:UIAlertControllerStyleAlert];
+			[alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+			[self presentViewController:alert animated:YES completion:nil];
+			return;
+		}
+		NSMutableDictionary *extra = [NSMutableDictionary dictionaryWithObject:AGAShrink(image) forKey:@"image"];
+		if (media) [extra addEntriesFromDictionary:@{@"media": media, @"kind": kind}];
+		CGFloat width = 180, height = width * image.size.height / MAX(image.size.width, 1);
+		[self->_canvas add:@"picture" frame:CGRectMake(self.view.bounds.size.width / 2 - width / 2, 300, width, height) extra:extra];
+		AGALog(@"added %@ %@", kind, media);
+	});
+}
+
+// video only, at most 30 s and 720p: no sound, and light enough for SpringBoard
+- (void)importVideo:(NSURL *)source {
+	NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"mp4"];
+	NSURL *target = [NSURL fileURLWithPath:[AGA_MEDIA_DIR stringByAppendingPathComponent:name]];
+	AVURLAsset *asset = [AVURLAsset assetWithURL:source];
+	AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+	AVMutableComposition *composition = [AVMutableComposition composition];
+	AVMutableCompositionTrack *video = [composition addMutableTrackWithMediaType:AVMediaTypeVideo preferredTrackID:kCMPersistentTrackID_Invalid];
+	NSError *error = nil;
+	if (!track || ![video insertTimeRange:CMTimeRangeMake(kCMTimeZero, CMTimeMinimum(asset.duration, CMTimeMake(30, 1))) ofTrack:track atTime:kCMTimeZero error:&error]) {
+		AGAError(@"cannot read video: %@", error);
+		[self addPicture:nil media:nil kind:@"video"];
+		return;
+	}
+	video.preferredTransform = track.preferredTransform;
+	AVAssetExportSession *export = [AVAssetExportSession exportSessionWithAsset:composition presetName:AVAssetExportPreset1280x720];
+	export.outputURL = target;
+	export.outputFileType = AVFileTypeMPEG4;
+	[export exportAsynchronouslyWithCompletionHandler:^{
+		[NSFileManager.defaultManager removeItemAtURL:source error:nil];
+		UIImage *poster = nil;
+		if (export.status == AVAssetExportSessionStatusCompleted) {
+			AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:[AVURLAsset assetWithURL:target]];
+			generator.appliesPreferredTrackTransform = YES;
+			CGImageRef frame = [generator copyCGImageAtTime:kCMTimeZero actualTime:NULL error:NULL];
+			if (frame) poster = [UIImage imageWithCGImage:frame];
+			CGImageRelease(frame);
+		} else {
+			AGAError(@"video export failed: %@", export.error);
+		}
+		[self addPicture:poster media:name kind:@"video"];
+	}];
+}
+
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
 	[picker dismissViewControllerAnimated:YES completion:nil];
-	[results.firstObject.itemProvider loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> object, NSError *error) {
-		UIImage *image = (UIImage *)object;
-		if (!image) return;
-		dispatch_async(dispatch_get_main_queue(), ^{
-			// shrink before storing in preferences
-			CGFloat scale = MIN(1, 800 / MAX(image.size.width, image.size.height));
-			UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat new];
-			format.scale = 1;
-			format.opaque = YES;
-			CGSize size = CGSizeMake(floor(image.size.width * scale), floor(image.size.height * scale));
-			NSData *data = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] JPEGDataWithCompressionQuality:0.7 actions:^(UIGraphicsImageRendererContext *context) {
-				[image drawInRect:(CGRect){CGPointZero, size}];
-			}];
-			CGFloat width = 180, height = width * size.height / MAX(size.width, 1);
-			[self->_canvas add:@"picture" frame:CGRectMake(self.view.bounds.size.width / 2 - width / 2, 300, width, height) extra:@{@"image": data}];
-		});
+	NSItemProvider *item = results.firstObject.itemProvider;
+	if (!item) return;
+	NSFileManager *files = NSFileManager.defaultManager;
+	[files createDirectoryAtPath:AGA_MEDIA_DIR withIntermediateDirectories:YES attributes:nil error:nil];
+	BOOL gif = [item hasItemConformingToTypeIdentifier:@"com.compuserve.gif"];
+	if (gif || [item hasItemConformingToTypeIdentifier:@"public.movie"]) {
+		[item loadFileRepresentationForTypeIdentifier:gif ? @"com.compuserve.gif" : @"public.movie" completionHandler:^(NSURL *url, NSError *error) {
+			// the file is gone when this block returns, so copy it now
+			NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:gif ? @"gif" : @"mov"];
+			NSString *path = gif ? [AGA_MEDIA_DIR stringByAppendingPathComponent:name] : [NSTemporaryDirectory() stringByAppendingPathComponent:name];
+			if (!url || ![files copyItemAtPath:url.path toPath:path error:&error]) {
+				AGAError(@"cannot copy media: %@", error);
+				[self addPicture:nil media:nil kind:@"file"];
+			} else if (gif) {
+				[self addPicture:[UIImage imageWithContentsOfFile:path] media:name kind:@"gif"];
+			} else {
+				[self importVideo:[NSURL fileURLWithPath:path]];
+			}
+		}];
+		return;
+	}
+	[item loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> object, NSError *error) {
+		[self addPicture:(UIImage *)object media:nil kind:@"photo"];
 	}];
 }
 
@@ -219,33 +285,9 @@
 	[self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)pickColor:(UIButton *)swatch {
-	_canvas.theme[@"color"] = @(swatch.tag);
-	[_canvas save];
-}
-
-- (void)step:(UIButton *)button {
-	BOOL isDate = labs((long)button.tag) == 2;
-	NSString *key = isDate ? @"date" : @"time";
-	int delta = (button.tag > 0 ? 1 : -1) * (isDate ? 1 : 8);
-	int low = isDate ? 12 : (AGAIsPad() ? 80 : 48);
-	int high = isDate ? 24 : (AGAIsPad() ? 176 : 96);
-	_canvas.theme[key] = @(MIN(high, MAX(low, [_canvas.theme[key] intValue] + delta)));
-	[_canvas save];
-	[self refreshValues];
-}
-
-- (void)reset {
-	[_canvas reset];
-}
-
-- (void)refreshValues {
-	_timeLabel.text = [_canvas.theme[@"time"] stringValue];
-	_dateLabel.text = [_canvas.theme[@"date"] stringValue];
-}
-
 - (void)close {
-	[self dismissViewControllerAnimated:YES completion:nil];
+	// from the presenter, so an open property sheet goes away too
+	[self.presentingViewController dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle {

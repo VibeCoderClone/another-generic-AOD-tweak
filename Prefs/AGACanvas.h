@@ -1,5 +1,7 @@
 #import "AGAShared.h"
 
+#define AGA_MEDIA_DIR @"/var/mobile/Documents/agaodt_media"
+
 static inline BOOL AGAIsPad(void) {
 	return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
 }
@@ -16,4 +18,13 @@ static inline BOOL AGAIsPad(void) {
 - (void)save;
 // Puts the clock, date and widgets back where they started
 - (void)reset;
+@property (nonatomic, strong) NSMutableDictionary *selected;
+@property (nonatomic, copy) void (^saved)(void);
+- (CGRect)frameOf:(NSDictionary *)element;
+- (void)setFrame:(CGRect)frame of:(NSMutableDictionary *)element;
+// the value in use, including the default when the element has none of its own
+- (double)value:(NSString *)key of:(NSDictionary *)element;
+- (void)removeSelected;
+- (void)duplicateSelected;
+- (void)moveSelected:(NSInteger)step;
 @end

@@ -526,6 +526,34 @@ static void agaDismiss(CFNotificationCenterRef center, void *observer, CFStringR
 }
 %end
 
+// Auto-Lock running out never touches the sleep button, so catch it here as well
+static BOOL agaHandleAutoLock(id source) {
+	AGALog(@"Auto-Lock expired (from %@): enabled=%d aodVisible=%d", [source class], enabled, agaWindow != nil);
+	if (!enabled) return NO;
+	if (agaWindow) return YES;
+	int token;
+	uint64_t blanked = 0;
+	if (notify_register_check("com.apple.springboard.hasBlankedScreen", &token) == NOTIFY_STATUS_OK) {
+		notify_get_state(token, &blanked);
+		notify_cancel(token);
+	}
+	// never light up a screen that is already off
+	if (blanked) return NO;
+	return agaShow();
+}
+
+%hook SBIdleTimerPolicyAggregator
+- (void)idleTimerDidExpire:(id)timer {
+	if (!agaHandleAutoLock(self)) %orig;
+}
+%end
+
+%hook SBIdleTimerGlobalCoordinator
+- (void)idleTimerDidExpire:(id)timer {
+	if (!agaHandleAutoLock(self)) %orig;
+}
+%end
+
 // the power off and SOS sliders must stay reachable
 %hook SBPowerDownViewController
 - (void)viewWillAppear:(BOOL)animated {
@@ -589,7 +617,7 @@ static void agaDismiss(CFNotificationCenterRef center, void *observer, CFStringR
 	CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, agaDismiss, CFSTR("com.apple.springboard.hasBlankedScreen"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 	AGALog(@"loaded: iOS %@", NSProcessInfo.processInfo.operatingSystemVersionString);
 	// a missing class or method means that hook silently does nothing
-	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBHomeScreenViewController", @"viewDidAppear:"], @[@"SpringBoard", @"frontDisplayDidChange:"]]) {
+	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidExpire:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidExpire:"], @[@"SBHomeScreenViewController", @"viewDidAppear:"], @[@"SpringBoard", @"frontDisplayDidChange:"]]) {
 		if (![NSClassFromString(hook[0]) instancesRespondToSelector:NSSelectorFromString(hook[1])]) AGAError(@"hook target missing: -[%@ %@]", hook[0], hook[1]);
 		else AGALog(@"hook target found: -[%@ %@]", hook[0], hook[1]);
 	}

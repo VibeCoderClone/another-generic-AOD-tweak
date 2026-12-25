@@ -4,3 +4,4 @@ packages/
 .theos/
 packages/
 .DS_Store
+*.patch

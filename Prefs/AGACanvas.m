@@ -1,14 +1,94 @@
 #import "AGACanvas.h"
 #import "AGALog.h"
+#import <AVFoundation/AVFoundation.h>
+#import <ImageIO/ImageIO.h>
 
 UIColor *AGAColor(uint32_t rgb) {
 	return [UIColor colorWithRed:((rgb >> 16) & 0xff) / 255.0 green:((rgb >> 8) & 0xff) / 255.0 blue:(rgb & 0xff) / 255.0 alpha:1];
 }
 
+#pragma mark - Element views
+
+// frames are downscaled and capped, because SpringBoard has little memory to spare
+static UIImage *AGAGif(NSString *path) {
+	CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+	if (!source) return nil;
+	size_t count = CGImageSourceGetCount(source), step = count / 90 + 1;
+	NSMutableArray *frames = [NSMutableArray array];
+	double duration = 0;
+	for (size_t i = 0; i < count; i++) {
+		NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, i, NULL));
+		NSDictionary *gif = info[(__bridge NSString *)kCGImagePropertyGIFDictionary];
+		double delay = [gif[(__bridge NSString *)kCGImagePropertyGIFUnclampedDelayTime] ?: gif[(__bridge NSString *)kCGImagePropertyGIFDelayTime] doubleValue];
+		duration += delay > 0.01 ? delay : 0.1;
+		if (i % step) continue;
+		CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, i, (__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES, (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @480});
+		if (!image) continue;
+		[frames addObject:[UIImage imageWithCGImage:image]];
+		CGImageRelease(image);
+	}
+	CFRelease(source);
+	return [UIImage animatedImageWithImages:frames duration:duration];
+}
+
+@interface AGAVideoView : UIView
+@property (nonatomic, strong) AVQueuePlayer *player;
+@property (nonatomic, strong) AVPlayerLooper *looper;
+@end
+@implementation AGAVideoView
++ (Class)layerClass {
+	return AVPlayerLayer.class;
+}
+- (instancetype)initWithPath:(NSString *)path {
+	if ((self = [super initWithFrame:CGRectZero])) {
+		_player = [AVQueuePlayer new];
+		_player.muted = YES;
+		_player.preventsDisplaySleepDuringVideoPlayback = NO;
+		_looper = [AVPlayerLooper playerLooperWithPlayer:_player templateItem:[AVPlayerItem playerItemWithURL:[NSURL fileURLWithPath:path]]];
+		((AVPlayerLayer *)self.layer).player = _player;
+		((AVPlayerLayer *)self.layer).videoGravity = AVLayerVideoGravityResize;
+	}
+	return self;
+}
+- (void)dealloc {
+	[_player pause];
+}
+@end
+
+@interface AGAElementView : UIView
+@property (nonatomic, strong) NSMutableDictionary *element;
+@property (nonatomic, weak) AGACanvas *canvas;
+@property (nonatomic, strong) UIView *media;
+@end
+
+@interface AGACanvas (Drawing)
+- (void)drawElement:(NSDictionary *)element in:(CGRect)bounds;
+@end
+
+@implementation AGAElementView
+- (void)drawRect:(CGRect)rect {
+	[self.canvas drawElement:self.element in:self.bounds];
+}
+@end
+
+// draws above every element
+@interface AGAOverlay : UIView
+@property (nonatomic, weak) AGACanvas *canvas;
+@end
+@interface AGACanvas (Overlay)
+- (void)drawOverlay;
+@end
+@implementation AGAOverlay
+- (void)drawRect:(CGRect)rect {
+	[self.canvas drawOverlay];
+}
+@end
+
 #pragma mark - Canvas
 
 @implementation AGACanvas {
-	NSMutableDictionary *_selected;
+	NSMapTable *_views;
+	AGAOverlay *_overlay;
 	NSMutableArray<NSValue *> *_stroke;
 	NSCache *_images;
 	CGPoint _start;
@@ -28,6 +108,14 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		self.backgroundColor = AGAColor(0x11131f);
 		self.contentMode = UIViewContentModeRedraw;
 		_images = [NSCache new];
+		_views = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
+		_overlay = [[AGAOverlay alloc] initWithFrame:self.bounds];
+		_overlay.canvas = self;
+		_overlay.userInteractionEnabled = NO;
+		_overlay.backgroundColor = UIColor.clearColor;
+		_overlay.contentMode = UIViewContentModeRedraw;
+		_overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+		[self addSubview:_overlay];
 		_tool = @"move";
 		_theme = [NSMutableDictionary dictionaryWithDictionary:@{@"color": @(AGA_CLOCK), @"time": AGAIsPad() ? @128 : @72, @"date": @15}];
 		[_theme addEntriesFromDictionary:saved];
@@ -116,14 +204,37 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	return [formatter stringFromDate:NSDate.date];
 }
 
+- (double)value:(NSString *)key of:(NSDictionary *)element {
+	if (element[key]) return [element[key] doubleValue];
+	NSString *type = element[@"type"];
+	if ([key isEqual:@"alpha"] || [key isEqual:@"zoom"] || [key isEqual:@"speed"]) return 100;
+	if ([key isEqual:@"radius"]) return element[@"widget"] ? 22 : 12;
+	if ([key isEqual:@"line"]) return 5;
+	if ([key isEqual:@"font"]) return AGAIsLabel(element) ? [_theme[type] doubleValue] : [element[@"h"] doubleValue] / 1.2;
+	if ([key isEqual:@"color"]) {
+		if (AGAIsLabel(element)) return [_theme[@"color"] unsignedIntValue];
+		return [type isEqual:@"shape"] ? AGA_ORANGE : ([type isEqual:@"pen"] ? AGA_GREEN : AGA_TEXT);
+	}
+	return 0;
+}
+
 - (NSDictionary *)styleOf:(NSDictionary *)element {
-	return @{NSFontAttributeName: [UIFont systemFontOfSize:[_theme[element[@"type"]] doubleValue] weight:UIFontWeightSemibold], NSForegroundColorAttributeName: AGAColor([_theme[@"color"] unsignedIntValue])};
+	return @{NSFontAttributeName: [UIFont systemFontOfSize:[self value:@"font" of:element] weight:UIFontWeightSemibold], NSForegroundColorAttributeName: AGAColor([self value:@"color" of:element])};
+}
+
+// where a corner of the element ends up once it is rotated
+- (CGPoint)corner:(CGPoint)point of:(NSDictionary *)element {
+	CGRect frame = [self frameOf:element];
+	CGPoint middle = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+	CGPoint turned = CGPointApplyAffineTransform(CGPointMake(point.x - middle.x, point.y - middle.y), CGAffineTransformMakeRotation([self value:@"rot" of:element] * M_PI / 180));
+	return CGPointMake(middle.x + turned.x, middle.y + turned.y);
 }
 
 // the X sits on the top left corner of the selection box, kept on screen
 - (CGPoint)deletePoint {
 	CGRect frame = CGRectInset([self frameOf:_selected], -4, -4);
-	return CGPointMake(MAX(16, frame.origin.x), MAX(16, frame.origin.y));
+	CGPoint point = [self corner:frame.origin of:_selected];
+	return CGPointMake(MAX(16, point.x), MAX(16, point.y));
 }
 
 - (void)save {
@@ -132,6 +243,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	copy[@"elements"] = [[NSArray alloc] initWithArray:_elements copyItems:YES];
 	if (self.changed) self.changed(copy);
 	[self setNeedsDisplay];
+	if (self.saved) self.saved();
 }
 
 - (CGRect)frameOf:(NSDictionary *)element {
@@ -161,99 +273,180 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 - (void)drawRect:(CGRect)rect {
 	[self drawBackground];
+}
 
+- (void)setNeedsDisplay {
+	[super setNeedsDisplay];
+	[_overlay setNeedsDisplay];
+	[self setNeedsLayout];
+}
+
+// keeps one view per element, in the same order as the elements
+- (void)layoutSubviews {
+	[super layoutSubviews];
+	NSHashTable *live = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+	NSUInteger index = 0;
 	for (NSMutableDictionary *element in _elements) {
-		CGRect frame = [self frameOf:element];
-		NSString *type = element[@"type"];
-		CGContextRef context = UIGraphicsGetCurrentContext();
-		CGContextSaveGState(context);
-		if (AGAIsLabel(element)) {
-			[[self textOf:element] drawAtPoint:frame.origin withAttributes:[self styleOf:element]];
-		} else if ([type isEqualToString:@"shape"]) {
-			[AGAColor(AGA_ORANGE) setFill];
-			[[UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:12] fill];
-		} else if ([type isEqualToString:@"picture"]) {
-			UIImage *image = [_images objectForKey:element[@"image"]];
-			if (!image && (image = [UIImage imageWithData:element[@"image"]])) [_images setObject:image forKey:element[@"image"]];
-			[[UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:element[@"widget"] ? 22 : 12] addClip];
-			[image drawInRect:frame];
-			if (element[@"widget"]) {
-				[[UIColor colorWithWhite:0 alpha:0.35] setFill];
-				UIRectFillUsingBlendMode(frame, kCGBlendModeNormal);
-			}
-		} else if ([type isEqualToString:@"text"]) {
-			[element[@"text"] drawInRect:frame withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:frame.size.height / 1.2 weight:UIFontWeightSemibold], NSForegroundColorAttributeName: AGAColor(AGA_TEXT)}];
-		} else {
-			[self strokePoints:element[@"points"] in:frame];
+		[live addObject:element];
+		AGAElementView *view = [_views objectForKey:element];
+		if (!view) {
+			view = [AGAElementView new];
+			view.element = element;
+			view.canvas = self;
+			view.userInteractionEnabled = NO;
+			view.backgroundColor = UIColor.clearColor;
+			view.clipsToBounds = YES;
+			[_views setObject:view forKey:element];
+			[self place:element in:view];
 		}
-		CGContextRestoreGState(context);
+		[self update:view];
+		// only reorder when needed, or layout would keep scheduling itself
+		if (index >= self.subviews.count || self.subviews[index] != view) [self insertSubview:view atIndex:index];
+		index++;
 	}
+	for (NSMutableDictionary *element in NSAllMapTableKeys(_views)) {
+		if ([live containsObject:element]) continue;
+		[[_views objectForKey:element] removeFromSuperview];
+		[_views removeObjectForKey:element];
+	}
+}
 
+// creates the player for a video or GIF, once
+- (void)place:(NSDictionary *)element in:(AGAElementView *)view {
+	if (!element[@"media"]) return;
+	NSString *path = [AGA_MEDIA_DIR stringByAppendingPathComponent:element[@"media"]];
+	if (![NSFileManager.defaultManager fileExistsAtPath:path]) {
+		AGAError(@"media file missing: %@", path);
+		return;
+	}
+	view.media = [element[@"kind"] isEqual:@"video"] ? [[AGAVideoView alloc] initWithPath:path] : [[UIImageView alloc] initWithImage:AGAGif(path)];
+	[view addSubview:view.media];
+}
+
+// zoom and offset move the picture inside its frame
+- (CGRect)contentOf:(NSDictionary *)element in:(CGRect)bounds {
+	double zoom = [self value:@"zoom" of:element] / 100;
+	CGSize size = CGSizeMake(bounds.size.width * zoom, bounds.size.height * zoom);
+	return CGRectMake(CGRectGetMidX(bounds) - size.width / 2 + [self value:@"panX" of:element], CGRectGetMidY(bounds) - size.height / 2 + [self value:@"panY" of:element], size.width, size.height);
+}
+
+- (void)update:(AGAElementView *)view {
+	NSDictionary *element = view.element;
+	CGRect frame = [self frameOf:element];
+	// pen strokes are wider than their points, so leave room for them
+	CGFloat spill = [element[@"type"] isEqual:@"pen"] ? [self value:@"line" of:element] : 0;
+	view.transform = CGAffineTransformIdentity;
+	view.bounds = CGRectMake(0, 0, frame.size.width + spill * 2, frame.size.height + spill * 2);
+	view.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+	view.transform = CGAffineTransformMakeRotation([self value:@"rot" of:element] * M_PI / 180);
+	view.alpha = [self value:@"alpha" of:element] / 100;
+	view.hidden = [element[@"hidden"] boolValue];
+	view.layer.cornerRadius = [element[@"type"] isEqual:@"picture"] ? [self value:@"radius" of:element] : 0;
+	view.media.frame = [self contentOf:element in:view.bounds];
+	if ([view.media isKindOfClass:AGAVideoView.class]) {
+		AVQueuePlayer *player = ((AGAVideoView *)view.media).player;
+		float rate = view.hidden ? 0 : [self value:@"speed" of:element] / 100;
+		if (player.rate != rate) player.rate = rate;
+	} else if (view.media) {
+		UIImageView *gif = (UIImageView *)view.media;
+		gif.layer.speed = [self value:@"speed" of:element] / 100;
+	}
+	[view setNeedsDisplay];
+}
+
+- (void)drawElement:(NSDictionary *)element in:(CGRect)bounds {
+	NSString *type = element[@"type"];
+	if (AGAIsLabel(element)) {
+		[[self textOf:element] drawAtPoint:bounds.origin withAttributes:[self styleOf:element]];
+	} else if ([type isEqualToString:@"shape"]) {
+		[AGAColor([self value:@"color" of:element]) setFill];
+		[[UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:[self value:@"radius" of:element]] fill];
+	} else if ([type isEqualToString:@"picture"]) {
+		if (element[@"media"]) return;
+		UIImage *image = [_images objectForKey:element[@"image"]];
+		if (!image && (image = [UIImage imageWithData:element[@"image"]])) [_images setObject:image forKey:element[@"image"]];
+		[image drawInRect:[self contentOf:element in:bounds]];
+		if (element[@"widget"]) {
+			[[UIColor colorWithWhite:0 alpha:0.35] setFill];
+			UIRectFillUsingBlendMode(bounds, kCGBlendModeNormal);
+		}
+	} else if ([type isEqualToString:@"text"]) {
+		[element[@"text"] drawInRect:bounds withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:bounds.size.height / 1.2 weight:UIFontWeightSemibold], NSForegroundColorAttributeName: AGAColor([self value:@"color" of:element])}];
+	} else {
+		CGFloat spill = [self value:@"line" of:element];
+		[self strokePoints:element[@"points"] in:CGRectInset(bounds, spill, spill) width:spill color:AGAColor([self value:@"color" of:element])];
+	}
+}
+
+- (void)drawOverlay {
 	if (_stroke.count > 1) {
 		UIBezierPath *path = [UIBezierPath bezierPath];
 		[path moveToPoint:_stroke.firstObject.CGPointValue];
 		for (NSValue *value in _stroke) [path addLineToPoint:value.CGPointValue];
-		[self stylePen:path];
+		[self stylePen:path width:5 color:AGAColor(AGA_GREEN)];
 	}
-
-	if (_selected) {
-		CGRect frame = CGRectInset([self frameOf:_selected], -4, -4);
-		UIBezierPath *outline = [UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:16];
-		outline.lineWidth = 2;
-		[AGAColor(0x636366) setStroke];
-		[outline stroke];
-		CGPoint corner = [self deletePoint];
-		[AGAColor(0x2c2c2e) setFill];
-		UIBezierPath *circle = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(corner.x - 14, corner.y - 14, 28, 28)];
-		[circle fill];
-		circle.lineWidth = 1.5;
-		[circle stroke];
-		UIBezierPath *cross = [UIBezierPath bezierPath];
-		[cross moveToPoint:CGPointMake(corner.x - 5, corner.y - 5)];
-		[cross addLineToPoint:CGPointMake(corner.x + 5, corner.y + 5)];
-		[cross moveToPoint:CGPointMake(corner.x + 5, corner.y - 5)];
-		[cross addLineToPoint:CGPointMake(corner.x - 5, corner.y + 5)];
-		cross.lineWidth = 2.5;
-		cross.lineCapStyle = kCGLineCapRound;
-		[AGAColor(AGA_TEXT) setStroke];
-		[cross stroke];
-		// the clock and date are sized from the Property panel
-		if (AGAIsLabel(_selected)) return;
-		// resize handle around the bottom right corner
-		UIBezierPath *handle = [UIBezierPath bezierPathWithArcCenter:CGPointMake(CGRectGetMaxX(frame) - 15, CGRectGetMaxY(frame) - 15) radius:15 startAngle:0.13 endAngle:M_PI_2 - 0.13 clockwise:YES];
-		handle.lineWidth = 8;
-		handle.lineCapStyle = kCGLineCapRound;
-		[AGAColor(AGA_CLOCK) setStroke];
-		[handle stroke];
-	}
+	if (!_selected) return;
+	CGRect frame = CGRectInset([self frameOf:_selected], -4, -4);
+	UIBezierPath *outline = [UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:16];
+	CGAffineTransform turn = CGAffineTransformMakeTranslation(CGRectGetMidX(frame), CGRectGetMidY(frame));
+	turn = CGAffineTransformRotate(turn, [self value:@"rot" of:_selected] * M_PI / 180);
+	[outline applyTransform:CGAffineTransformTranslate(turn, -CGRectGetMidX(frame), -CGRectGetMidY(frame))];
+	// the outline is rotated in place, around the element's centre
+	outline.lineWidth = 2;
+	[AGAColor(0x636366) setStroke];
+	[outline stroke];
+	CGPoint corner = [self deletePoint];
+	[AGAColor(0x2c2c2e) setFill];
+	UIBezierPath *circle = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(corner.x - 14, corner.y - 14, 28, 28)];
+	[circle fill];
+	circle.lineWidth = 1.5;
+	[circle stroke];
+	UIBezierPath *cross = [UIBezierPath bezierPath];
+	[cross moveToPoint:CGPointMake(corner.x - 5, corner.y - 5)];
+	[cross addLineToPoint:CGPointMake(corner.x + 5, corner.y + 5)];
+	[cross moveToPoint:CGPointMake(corner.x + 5, corner.y - 5)];
+	[cross addLineToPoint:CGPointMake(corner.x - 5, corner.y + 5)];
+	cross.lineWidth = 2.5;
+	cross.lineCapStyle = kCGLineCapRound;
+	[AGAColor(AGA_TEXT) setStroke];
+	[cross stroke];
+	// the clock and date are sized from the Property panel
+	if (AGAIsLabel(_selected)) return;
+	CGRect exact = [self frameOf:_selected];
+	CGPoint end = [self corner:CGPointMake(CGRectGetMaxX(exact), CGRectGetMaxY(exact)) of:_selected];
+	[AGAColor(AGA_CLOCK) setFill];
+	[[UIBezierPath bezierPathWithOvalInRect:CGRectMake(end.x - 8, end.y - 8, 16, 16)] fill];
 }
 
-- (void)stylePen:(UIBezierPath *)path {
-	path.lineWidth = 5;
+- (void)stylePen:(UIBezierPath *)path width:(CGFloat)width color:(UIColor *)color {
+	path.lineWidth = width;
 	path.lineCapStyle = kCGLineCapRound;
 	path.lineJoinStyle = kCGLineJoinRound;
-	[AGAColor(AGA_GREEN) setStroke];
+	[color setStroke];
 	[path stroke];
 }
 
 // Pen points are stored as fractions of the element's frame, so resizing scales them
-- (void)strokePoints:(NSArray *)points in:(CGRect)frame {
+- (void)strokePoints:(NSArray *)points in:(CGRect)frame width:(CGFloat)width color:(UIColor *)color {
 	UIBezierPath *path = [UIBezierPath bezierPath];
 	for (NSArray *point in points) {
 		CGPoint p = CGPointMake(frame.origin.x + [point[0] doubleValue] * frame.size.width, frame.origin.y + [point[1] doubleValue] * frame.size.height);
 		if (path.empty) [path moveToPoint:p]; else [path addLineToPoint:p];
 	}
-	[self stylePen:path];
+	[self stylePen:path width:width color:color];
 }
 
 - (NSMutableDictionary *)elementAt:(CGPoint)point {
 	for (NSMutableDictionary *element in _elements.reverseObjectEnumerator) {
-		if (CGRectContainsPoint(CGRectInset([self frameOf:element], -8, -8), point)) return element;
+		if ([element[@"hidden"] boolValue]) continue;
+		UIView *view = [_views objectForKey:element];
+		if (view && CGRectContainsPoint(CGRectInset(view.bounds, -8, -8), [self convertPoint:point toView:view])) return element;
 	}
 	return nil;
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+	[self layoutIfNeeded];
 	_start = [touches.anyObject locationInView:self];
 	_dragging = NO;
 	CGPoint corner = _selected ? [self deletePoint] : CGPointZero;
@@ -266,7 +459,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	}
 	// the resize handle works with any tool
 	CGRect selected = _selected ? [self frameOf:_selected] : CGRectNull;
-	_resizing = _selected && !AGAIsLabel(_selected) && hypot(_start.x - CGRectGetMaxX(selected), _start.y - CGRectGetMaxY(selected)) < 30;
+	CGPoint end = _selected ? [self corner:CGPointMake(CGRectGetMaxX(selected), CGRectGetMaxY(selected)) of:_selected] : CGPointZero;
+	_resizing = _selected && !AGAIsLabel(_selected) && hypot(_start.x - end.x, _start.y - end.y) < 30;
 	if (_resizing) {
 		_original = selected;
 	} else if ([_tool isEqualToString:@"pen"]) {
@@ -290,7 +484,9 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	} else if ((_resizing || [_tool isEqualToString:@"move"]) && _selected) {
 		CGRect frame = _original;
 		if (_resizing) {
-			frame.size = CGSizeMake(MAX(30, frame.size.width + dx), MAX(30, frame.size.height + dy));
+			// measure the drag along the element's own sides
+			CGPoint local = CGPointApplyAffineTransform(CGPointMake(dx, dy), CGAffineTransformMakeRotation(-[self value:@"rot" of:_selected] * M_PI / 180));
+			frame.size = CGSizeMake(MAX(30, frame.size.width + local.x), MAX(30, frame.size.height + local.y));
 		} else {
 			frame = CGRectOffset(frame, dx, dy);
 		}
@@ -325,16 +521,23 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		self.wantsText(point);
 	} else if (_dragging && _selected) {
 		[self save];
+	} else if (self.saved) {
+		// a plain tap may have changed the selection
+		self.saved();
 	}
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+	// a pinch took over, so undo the half-done drag
+	if (_dragging && _selected && !_stroke) [self setFrame:_original of:_selected];
+	_dragging = NO;
 	_stroke = nil;
 	[self setNeedsDisplay];
 }
 
 // Hold an element with the Move tool to delete it
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+	if (![gesture isKindOfClass:UILongPressGestureRecognizer.class]) return YES;
 	return [_tool isEqualToString:@"move"] && [self elementAt:[gesture locationInView:self]] != nil;
 }
 
@@ -352,6 +555,36 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	_tool = [tool copy];
 	if (![tool isEqualToString:@"move"]) _selected = nil;
 	[self setNeedsDisplay];
+}
+
+- (void)setSelected:(NSMutableDictionary *)selected {
+	_selected = selected;
+	[self setNeedsDisplay];
+}
+
+- (void)removeSelected {
+	if (!_selected) return;
+	[_elements removeObjectIdenticalTo:_selected];
+	_selected = nil;
+	[self save];
+}
+
+- (void)duplicateSelected {
+	if (!_selected) return;
+	NSMutableDictionary *copy = [_selected mutableCopy];
+	copy[@"x"] = @([copy[@"x"] doubleValue] + 16);
+	copy[@"y"] = @([copy[@"y"] doubleValue] + 16);
+	[copy removeObjectForKey:@"widget"];
+	[_elements addObject:copy];
+	_selected = copy;
+	[self save];
+}
+
+- (void)moveSelected:(NSInteger)step {
+	NSUInteger index = _selected ? [_elements indexOfObjectIdenticalTo:_selected] : NSNotFound;
+	if (index == NSNotFound || (NSInteger)index + step < 0 || index + step >= _elements.count) return;
+	[_elements exchangeObjectAtIndex:index withObjectAtIndex:index + step];
+	[self save];
 }
 
 @end
