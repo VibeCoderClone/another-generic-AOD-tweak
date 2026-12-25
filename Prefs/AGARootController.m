@@ -1,5 +1,6 @@
 #import <Preferences/PSViewController.h>
 #import <sys/utsname.h>
+#import "AGALog.h"
 #import "AGAShared.h"
 #import "AGAThemeList.h"
 
@@ -123,7 +124,7 @@
 	return 3;
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-	return section == 0 ? 1 : (section == 1 ? 7 : 4);
+	return section == 0 ? 1 : (section == 1 ? 7 : 5);
 }
 - (NSString *)headerForSection:(NSInteger)section {
 	return @[@"", @"Performance", @"Get help"][section];
@@ -176,19 +177,23 @@
 			default: return [[AGASliderCell alloc] initWithTitle:@"Dim screen" subtitle:nil key:@"dim" format:@"%d%%" min:0 max:100 fallback:20];
 		}
 	}
-	if (path.row == 3) return [self switchCell:@"Enable Logging" subtitle:@"Verbose, for bug reports" key:@"logging" fallback:NO];
+	if (path.row == 4) return [self switchCell:@"Enable Logging" subtitle:@"Verbose, for bug reports" key:@"logging" fallback:NO];
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-	cell.textLabel.text = @[@"Dump log", @"Dump sysinfo", @"View verbose log"][path.row];
-	cell.textLabel.textColor = AGAColor(AGA_BLUE);
+	cell.textLabel.text = @[@"Dump log", @"Dump sysinfo", @"View verbose log", @"Wipe log"][path.row];
+	cell.textLabel.textColor = path.row == 3 ? UIColor.systemRedColor : AGAColor(AGA_BLUE);
 	cell.accessibilityTraits = UIAccessibilityTraitButton;
 	return cell;
 }
 - (BOOL)tableView:(UITableView *)table shouldHighlightRowAtIndexPath:(NSIndexPath *)path {
-	return path.section == 2 && path.row < 3;
+	return path.section == 2 && path.row < 4;
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
 	[table deselectRowAtIndexPath:path animated:YES];
-	if (path.section != 2 || path.row > 2) return;
+	if (path.section != 2 || path.row > 3) return;
+	if (path.row == 3) {
+		[self confirmWipeLog];
+		return;
+	}
 	UIView *source = [table cellForRowAtIndexPath:path];
 	if (path.row == 1) {
 		struct utsname system;
@@ -220,6 +225,19 @@
 		viewer.view = text;
 		[self.navigationController pushViewController:viewer animated:YES];
 	}
+}
+- (void)confirmWipeLog {
+	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Wipe log?" message:@"This deletes the verbose log, including the older rotated copy." preferredStyle:UIAlertControllerStyleAlert];
+	[alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	[alert addAction:[UIAlertAction actionWithTitle:@"Wipe" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+		// a file that isn't there is already wiped
+		for (NSString *file in @[AGA_LOG_PATH, [AGA_LOG_PATH stringByAppendingString:@".old"]]) {
+			NSError *error = nil;
+			if (![NSFileManager.defaultManager removeItemAtPath:file error:&error] && error.code != NSFileNoSuchFileError) AGAError(@"could not wipe %@: %@", file, error.localizedDescription);
+		}
+	}]];
+	alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	[self presentViewController:alert animated:YES completion:nil];
 }
 - (void)share:(NSString *)file from:(UIView *)source {
 	UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:file]] applicationActivities:nil];
