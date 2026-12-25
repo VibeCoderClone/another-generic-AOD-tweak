@@ -8,16 +8,6 @@ static BOOL AGAIsPad(void) {
 
 #pragma mark - Canvas
 
-// Elements are dictionaries: type, x (from the horizontal centre), y, w, h, plus text, image or points
-@interface AGACanvas : UIView
-@property (nonatomic, strong) NSMutableDictionary *theme;
-@property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *elements;
-@property (nonatomic, copy) NSString *tool;
-@property (nonatomic, copy) void (^wantsText)(CGPoint point);
-- (void)add:(NSString *)type frame:(CGRect)frame extra:(NSDictionary *)extra;
-- (void)save;
-@end
-
 @implementation AGACanvas {
 	NSMutableDictionary *_selected;
 	NSMutableArray<NSValue *> *_stroke;
@@ -27,14 +17,13 @@ static BOOL AGAIsPad(void) {
 	BOOL _resizing, _dragging;
 }
 
-- (instancetype)initWithFrame:(CGRect)frame {
+- (instancetype)initWithFrame:(CGRect)frame theme:(NSDictionary *)saved {
 	if ((self = [super initWithFrame:frame])) {
-		self.backgroundColor = AGAColor(0x2b3050);
+		self.backgroundColor = AGAColor(0x11131f);
 		self.contentMode = UIViewContentModeRedraw;
 		_images = [NSCache new];
 		_tool = @"move";
-		NSDictionary *saved = AGAGet(@"theme", @{});
-		_theme = [NSMutableDictionary dictionaryWithDictionary:@{@"color": @0xffffff, @"time": AGAIsPad() ? @128 : @72, @"date": @15}];
+		_theme = [NSMutableDictionary dictionaryWithDictionary:@{@"color": @(AGA_CLOCK), @"time": AGAIsPad() ? @128 : @72, @"date": @15}];
 		[_theme addEntriesFromDictionary:saved];
 		_elements = [NSMutableArray array];
 		for (NSDictionary *element in saved[@"elements"]) [_elements addObject:[element mutableCopy]];
@@ -45,7 +34,9 @@ static BOOL AGAIsPad(void) {
 
 - (void)save {
 	_theme[@"elements"] = _elements;
-	AGASet(@"theme", [_theme copy]);
+	NSMutableDictionary *copy = [_theme mutableCopy];
+	copy[@"elements"] = [[NSArray alloc] initWithArray:_elements copyItems:YES];
+	if (self.changed) self.changed(copy);
 	[self setNeedsDisplay];
 }
 
@@ -85,7 +76,7 @@ static BOOL AGAIsPad(void) {
 		CGContextRef context = UIGraphicsGetCurrentContext();
 		CGContextSaveGState(context);
 		if ([type isEqualToString:@"shape"]) {
-			[AGAColor(0xff9f0a) setFill];
+			[AGAColor(AGA_ORANGE) setFill];
 			[[UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:12] fill];
 		} else if ([type isEqualToString:@"picture"]) {
 			UIImage *image = [_images objectForKey:element[@"image"]];
@@ -93,7 +84,7 @@ static BOOL AGAIsPad(void) {
 			[[UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:12] addClip];
 			[image drawInRect:frame];
 		} else if ([type isEqualToString:@"text"]) {
-			[element[@"text"] drawInRect:frame withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:frame.size.height / 1.2 weight:UIFontWeightSemibold], NSForegroundColorAttributeName: UIColor.whiteColor}];
+			[element[@"text"] drawInRect:frame withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:frame.size.height / 1.2 weight:UIFontWeightSemibold], NSForegroundColorAttributeName: AGAColor(AGA_TEXT)}];
 		} else {
 			[self strokePoints:element[@"points"] in:frame];
 		}
@@ -111,13 +102,13 @@ static BOOL AGAIsPad(void) {
 		CGRect frame = CGRectInset([self frameOf:_selected], -4, -4);
 		UIBezierPath *outline = [UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:16];
 		outline.lineWidth = 2;
-		[AGAColor(0xf5f5f7) setStroke];
+		[AGAColor(0x636366) setStroke];
 		[outline stroke];
 		// resize handle around the bottom right corner
 		UIBezierPath *handle = [UIBezierPath bezierPathWithArcCenter:CGPointMake(CGRectGetMaxX(frame) - 15, CGRectGetMaxY(frame) - 15) radius:15 startAngle:0.13 endAngle:M_PI_2 - 0.13 clockwise:YES];
 		handle.lineWidth = 8;
 		handle.lineCapStyle = kCGLineCapRound;
-		[UIColor.whiteColor setStroke];
+		[AGAColor(AGA_CLOCK) setStroke];
 		[handle stroke];
 	}
 }
@@ -126,7 +117,7 @@ static BOOL AGAIsPad(void) {
 	path.lineWidth = 5;
 	path.lineCapStyle = kCGLineCapRound;
 	path.lineJoinStyle = kCGLineJoinRound;
-	[AGAColor(0x30d158) setStroke];
+	[AGAColor(AGA_GREEN) setStroke];
 	[path stroke];
 }
 
@@ -252,12 +243,25 @@ static BOOL AGAIsPad(void) {
 	UILabel *_timeLabel, *_dateLabel;
 	NSMutableArray<UIButton *> *_tools;
 	CGPoint _toolbarOffset;
+	NSDictionary *_initial;
+	void (^_changed)(NSDictionary *);
+}
+
+- (instancetype)initWithTheme:(NSDictionary *)theme changed:(void (^)(NSDictionary *))changed {
+	if ((self = [super init])) {
+		_initial = theme;
+		_changed = changed;
+		self.modalPresentationStyle = UIModalPresentationFullScreen;
+		self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	}
+	return self;
 }
 
 - (UIButton *)button:(CGRect)frame title:(NSString *)title in:(UIView *)parent action:(SEL)action {
 	UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
 	button.frame = frame;
 	[button setTitle:title forState:UIControlStateNormal];
+	[button setTitleColor:AGAColor(AGA_TEXT) forState:UIControlStateNormal];
 	button.titleLabel.font = [UIFont systemFontOfSize:22];
 	[button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
 	[parent addSubview:button];
@@ -275,7 +279,9 @@ static BOOL AGAIsPad(void) {
 
 - (void)viewDidLoad {
 	[super viewDidLoad];
-	_canvas = [[AGACanvas alloc] initWithFrame:self.view.bounds];
+	_canvas = [[AGACanvas alloc] initWithFrame:self.view.bounds theme:_initial];
+	_canvas.changed = _changed;
+	self.view.tintColor = AGAColor(AGA_BLUE);
 	_canvas.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 	__weak __typeof__(self) weakSelf = self;
 	_canvas.wantsText = ^(CGPoint point) { [weakSelf askTextAt:point]; };
@@ -285,7 +291,7 @@ static BOOL AGAIsPad(void) {
 	_done.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
 
 	_toolbar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 332, 60)];
-	_toolbar.backgroundColor = AGAColor(0x2c2c2c);
+	_toolbar.backgroundColor = AGAColor(0x1c1c1e);
 	_toolbar.layer.cornerRadius = 16;
 	_toolbar.layer.shadowOpacity = 0.25;
 	_toolbar.layer.shadowRadius = 12;
@@ -294,7 +300,7 @@ static BOOL AGAIsPad(void) {
 	grip.accessibilityLabel = @"Drag to move toolbar";
 	for (int i = 0; i < 3; i++) {
 		UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(8, 13 + i * 7, 4, 4)];
-		dot.backgroundColor = AGAColor(0xb3b3b3);
+		dot.backgroundColor = AGAColor(0x8e8e93);
 		dot.layer.cornerRadius = 2;
 		[grip addSubview:dot];
 	}
@@ -305,26 +311,26 @@ static BOOL AGAIsPad(void) {
 	NSArray *labels = @[@"Move", @"Picture", @"Shape", @"Pen", @"Text", @"Property"];
 	for (NSUInteger i = 0; i < names.count; i++) {
 		UIButton *button = [self button:CGRectMake(30 + i * 50, 8, 44, 44) title:nil in:_toolbar action:@selector(pick:)];
-		[button setImage:AGAIcon(names[i], 22, UIColor.whiteColor, 1.8) forState:UIControlStateNormal];
+		[button setImage:AGAIcon(names[i], 22, AGAColor(AGA_TEXT), 1.8) forState:UIControlStateNormal];
 		button.accessibilityLabel = labels[i];
 		button.accessibilityIdentifier = names[i];
 		button.layer.cornerRadius = 9;
 		[_tools addObject:button];
 	}
-	_tools.firstObject.backgroundColor = [UIColor colorWithWhite:1 alpha:0.28];
+	_tools.firstObject.backgroundColor = [UIColor colorWithWhite:1 alpha:0.14];
 	[self.view addSubview:_toolbar];
 	[self buildPanel];
 }
 
 - (void)buildPanel {
 	_panel = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 312, 274)];
-	_panel.backgroundColor = AGAColor(0x2c2c2c);
+	_panel.backgroundColor = AGAColor(0x1c1c1e);
 	_panel.layer.cornerRadius = 16;
 	_panel.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
 	_panel.hidden = YES;
-	[self label:CGRectMake(20, 20, 200, 24) text:@"Property" color:UIColor.whiteColor in:_panel].font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+	[self label:CGRectMake(20, 20, 200, 24) text:@"Property" color:AGAColor(AGA_TEXT) in:_panel].font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
 
-	NSArray *colors = @[@0xff9f0a, @0xff375f, @0x30d158, @0x0d99ff];
+	NSArray *colors = @[@AGA_ORANGE, @AGA_PINK, @AGA_GREEN, @AGA_BLUE_FILL];
 	NSArray *colorNames = @[@"Orange", @"Pink", @"Green", @"Blue"];
 	for (NSUInteger i = 0; i < colors.count; i++) {
 		UIButton *swatch = [self button:CGRectMake(20 + i * 60, 58, 44, 44) title:nil in:_panel action:@selector(pickColor:)];
@@ -337,14 +343,14 @@ static BOOL AGAIsPad(void) {
 	for (int row = 0; row < 2; row++) {
 		CGFloat y = 116 + row * 58;
 		NSString *name = row ? @"Date size" : @"Time size";
-		[self label:CGRectMake(20, y, 100, 44) text:name color:AGAColor(0xb3b3b3) in:_panel];
-		UILabel *value = [self label:CGRectMake(204, y, 32, 44) text:nil color:UIColor.whiteColor in:_panel];
+		[self label:CGRectMake(20, y, 100, 44) text:name color:AGAColor(0x8e8e93) in:_panel];
+		UILabel *value = [self label:CGRectMake(204, y, 32, 44) text:nil color:AGAColor(AGA_TEXT) in:_panel];
 		value.textAlignment = NSTextAlignmentCenter;
 		value.adjustsFontSizeToFitWidth = YES;
 		if (row) _dateLabel = value; else _timeLabel = value;
 		for (int side = 0; side < 2; side++) {
 			UIButton *step = [self button:CGRectMake(side ? 248 : 148, y, 44, 44) title:side ? @"+" : @"−" in:_panel action:@selector(step:)];
-			step.backgroundColor = AGAColor(0x444444);
+			step.backgroundColor = AGAColor(0x2c2c2e);
 			step.layer.cornerRadius = 10;
 			step.tag = (side ? 1 : -1) * (row + 1);
 			step.accessibilityLabel = [name stringByAppendingString:side ? @" larger" : @" smaller"];
@@ -394,10 +400,11 @@ static BOOL AGAIsPad(void) {
 		configuration.filter = [PHPickerFilter imagesFilter];
 		PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
 		picker.delegate = self;
+		picker.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 		[self presentViewController:picker animated:YES completion:nil];
 		return;
 	}
-	for (UIButton *tool in _tools) tool.backgroundColor = tool == button ? [UIColor colorWithWhite:1 alpha:0.28] : UIColor.clearColor;
+	for (UIButton *tool in _tools) tool.backgroundColor = tool == button ? [UIColor colorWithWhite:1 alpha:0.14] : UIColor.clearColor;
 	_canvas.tool = name;
 }
 
@@ -433,6 +440,7 @@ static BOOL AGAIsPad(void) {
 		CGSize size = [text sizeWithAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:34 weight:UIFontWeightSemibold]}];
 		[self->_canvas add:@"text" frame:CGRectMake(point.x, point.y, ceil(size.width) + 2, 40.8) extra:@{@"text": text}];
 	}]];
+	alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 	[self presentViewController:alert animated:YES completion:nil];
 }
 

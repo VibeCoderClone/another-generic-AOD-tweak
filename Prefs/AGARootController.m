@@ -1,13 +1,7 @@
 #import <Preferences/PSViewController.h>
 #import <sys/utsname.h>
 #import "AGAShared.h"
-#import "AGAThemeController.h"
-
-static UIColor *AGALinkColor(void) {
-	return [UIColor colorWithDynamicProvider:^(UITraitCollection *traits) {
-		return traits.userInterfaceStyle == UIUserInterfaceStyleDark ? UIColor.systemBlueColor : AGAColor(0x0066d6);
-	}];
-}
+#import "AGAThemeList.h"
 
 #pragma mark - Banner
 
@@ -19,7 +13,7 @@ static UIColor *AGALinkColor(void) {
 }
 - (instancetype)initWithFrame:(CGRect)frame {
 	if ((self = [super initWithFrame:frame])) {
-		self.backgroundColor = AGAColor(0x5856d6);
+		self.backgroundColor = AGAColor(0x1f1e45);
 		self.isAccessibilityElement = YES;
 		self.accessibilityLabel = @"Preview banner";
 		_fade = [CAGradientLayer layer];
@@ -76,6 +70,8 @@ static UIColor *AGALinkColor(void) {
 		slider.maximumValue = max;
 		slider.value = [AGAGet(key, @(fallback)) intValue];
 		slider.accessibilityLabel = title;
+		slider.minimumTrackTintColor = AGAColor(AGA_BLUE_FILL);
+		slider.thumbTintColor = AGAColor(AGA_CLOCK);
 		[slider addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
 		[slider addTarget:self action:@selector(save:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
 		_value.text = [NSString stringWithFormat:_format, (int)slider.value];
@@ -108,7 +104,7 @@ static UIColor *AGALinkColor(void) {
 
 #pragma mark - Settings page
 
-@interface AGASettingsController : PSViewController <UITableViewDataSource, UITableViewDelegate>
+@interface AGASettingsController : AGAPage <UITableViewDataSource, UITableViewDelegate>
 @end
 
 @implementation AGASettingsController {
@@ -152,6 +148,8 @@ static UIColor *AGALinkColor(void) {
 	toggle.on = [AGAGet(key, @(fallback)) boolValue];
 	toggle.accessibilityLabel = title;
 	toggle.accessibilityIdentifier = key;
+	toggle.onTintColor = AGAColor(AGA_GREEN);
+	toggle.thumbTintColor = AGAColor(AGA_TEXT);
 	[toggle addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
 	cell.accessoryView = toggle;
 	return cell;
@@ -172,7 +170,7 @@ static UIColor *AGALinkColor(void) {
 	if (path.row == 3) return [self switchCell:@"Enable Logging" subtitle:nil key:@"logging" fallback:NO];
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.textLabel.text = @[@"Dump log", @"Dump sysinfo", @"View verbose log"][path.row];
-	cell.textLabel.textColor = AGALinkColor();
+	cell.textLabel.textColor = AGAColor(AGA_BLUE);
 	cell.accessibilityTraits = UIAccessibilityTraitButton;
 	return cell;
 }
@@ -198,11 +196,12 @@ static UIColor *AGALinkColor(void) {
 	if (!log.length) {
 		UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"No log to show" message:@"Turn on Enable Logging, reproduce the problem, then try again." preferredStyle:UIAlertControllerStyleAlert];
 		[alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+		alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 		[self presentViewController:alert animated:YES completion:nil];
 	} else if (path.row == 0) {
 		[self share:AGA_LOG_PATH from:source];
 	} else {
-		UIViewController *viewer = [UIViewController new];
+		AGAPage *viewer = [AGAPage new];
 		viewer.title = @"Log";
 		UITextView *text = [UITextView new];
 		text.editable = NO;
@@ -214,6 +213,7 @@ static UIColor *AGALinkColor(void) {
 }
 - (void)share:(NSString *)file from:(UIView *)source {
 	UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:file]] applicationActivities:nil];
+	share.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 	share.popoverPresentationController.sourceView = source;
 	share.popoverPresentationController.sourceRect = source.bounds;
 	[self presentViewController:share animated:YES completion:nil];
@@ -222,7 +222,7 @@ static UIColor *AGALinkColor(void) {
 
 #pragma mark - Main page
 
-@interface AGARootController : PSViewController <UITableViewDataSource, UITableViewDelegate>
+@interface AGARootController : AGAPage <UITableViewDataSource, UITableViewDelegate>
 @end
 
 @implementation AGARootController {
@@ -266,6 +266,10 @@ static UIColor *AGALinkColor(void) {
 		[_credits.widthAnchor constraintLessThanOrEqualToAnchor:_footer.widthAnchor constant:-32],
 		[_credits.bottomAnchor constraintEqualToAnchor:_footer.bottomAnchor constant:-18],
 	]];
+}
+- (void)viewWillAppear:(BOOL)animated {
+	[super viewWillAppear:animated];
+	self.navigationItem.backButtonTitle = nil;
 }
 - (UILabel *)footerLabel:(NSString *)text {
 	UILabel *label = [UILabel new];
@@ -317,16 +321,18 @@ static UIColor *AGALinkColor(void) {
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.textLabel.text = path.row == 0 ? @"Theme" : @"Settings";
-	cell.imageView.image = path.row == 0 ? AGATile(@"brush", 0xaf52de) : AGATile(@"sliders", 0x8e8e93);
+	cell.imageView.image = path.row == 0 ? AGATile(@"brush", AGA_PURPLE) : AGATile(@"sliders", AGA_GRAY);
 	cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 	return cell;
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
 	[table deselectRowAtIndexPath:path animated:YES];
 	if (path.row == 0) {
-		AGAThemeController *theme = [AGAThemeController new];
-		theme.modalPresentationStyle = UIModalPresentationFullScreen;
-		[self presentViewController:theme animated:YES completion:nil];
+		AGAThemeList *themes = [AGAThemeList new];
+		themes.rootController = self.rootController;
+		themes.parentController = self;
+		self.navigationItem.backButtonTitle = @"Back";
+		[self pushController:themes];
 	} else {
 		AGASettingsController *settings = [AGASettingsController new];
 		settings.rootController = self.rootController;

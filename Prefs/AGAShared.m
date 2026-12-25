@@ -17,6 +17,28 @@ UIColor *AGAColor(uint32_t rgb) {
 	return [UIColor colorWithRed:((rgb >> 16) & 0xff) / 255.0 green:((rgb >> 8) & 0xff) / 255.0 blue:(rgb & 0xff) / 255.0 alpha:1];
 }
 
+@implementation AGAPage
+- (void)viewDidLoad {
+	[super viewDidLoad];
+	self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+	self.view.tintColor = AGAColor(AGA_BLUE);
+}
+- (void)viewWillAppear:(BOOL)animated {
+	[super viewWillAppear:animated];
+	self.navigationController.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	self.navigationController.navigationBar.tintColor = AGAColor(AGA_BLUE);
+}
+- (void)viewWillDisappear:(BOOL)animated {
+	[super viewWillDisappear:animated];
+	// hand the bar back to Settings when leaving the tweak
+	if (![self.navigationController.topViewController isKindOfClass:AGAPage.class]) {
+		self.navigationController.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+		self.navigationController.navigationBar.tintColor = nil;
+	}
+}
+@end
+
 UIImage *AGAIcon(NSString *name, CGFloat size, UIColor *color, CGFloat stroke) {
 	// ';' separates strokes, each stroke is a list of x,y points
 	NSDictionary *lines = @{
@@ -63,6 +85,6 @@ UIImage *AGATile(NSString *name, uint32_t rgb) {
 	return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
 		[AGAColor(rgb) setFill];
 		[[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 29, 29) cornerRadius:7] fill];
-		[AGAIcon(name, 18, UIColor.whiteColor, 2) drawAtPoint:CGPointMake(5.5, 5.5)];
+		[AGAIcon(name, 18, AGAColor(AGA_TEXT), 2) drawAtPoint:CGPointMake(5.5, 5.5)];
 	}];
 }
