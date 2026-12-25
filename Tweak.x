@@ -6,6 +6,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <notify.h>
+#import <mach/mach.h>
+#import <ptrauth.h>
 #import "Prefs/AGACanvas.h"
 #import "Prefs/AGALog.h"
 
@@ -661,30 +663,35 @@ static BOOL agaHandleAutoLock(id source) {
 
 // the side button is half of the screenshot shortcut, so its release must not start the AOD
 static CFTimeInterval agaScreenshotTime;
-// the manager's own flags, to compare a working screenshot with a failing one
-static void agaLogScreenshotState(void) {
-	UIApplication *app = UIApplication.sharedApplication;
-	id manager = [app respondsToSelector:@selector(screenshotManager)] ? [app screenshotManager] : nil;
-	AGALog(@"screenshot state: manager=%@ locked=%d blanked=%d", manager, [[%c(SBLockScreenManager) sharedInstance] isUILocked], agaScreenBlanked());
+// an object's own flags, to compare a working screenshot with a failing one
+static void agaLogIvars(id object) {
+	if (!object) return;
 	unsigned int count = 0;
-	Ivar *ivars = class_copyIvarList(object_getClass(manager), &count);
+	Ivar *ivars = class_copyIvarList(object_getClass(object), &count);
 	for (unsigned int i = 0; i < count; i++) {
 		const char *type = ivar_getTypeEncoding(ivars[i]);
 		if (!type) continue;
 		NSString *value = nil;
 		if (type[0] == '@' && type[1] != '?') {
-			id object = object_getIvar(manager, ivars[i]);
-			value = [object isKindOfClass:NSNumber.class] ? [object description] : [NSString stringWithFormat:@"%@ %p", [object class], object];
+			id child = object_getIvar(object, ivars[i]);
+			value = [child isKindOfClass:NSNumber.class] ? [child description] : [NSString stringWithFormat:@"%@ %p", [child class], child];
 		} else if (strchr("BcCiIsSlLqQ", type[0])) {
 			NSUInteger size = 0;
 			NSGetSizeAndAlignment(type, &size, NULL);
 			long long number = 0;
-			memcpy(&number, (const char *)(__bridge void *)manager + ivar_getOffset(ivars[i]), MIN(size, sizeof(number)));
+			memcpy(&number, (const char *)(__bridge void *)object + ivar_getOffset(ivars[i]), MIN(size, sizeof(number)));
 			value = [NSString stringWithFormat:@"%lld", number];
 		}
-		if (value) AGALog(@"screenshot state: %s=%@", ivar_getName(ivars[i]), value);
+		if (value) AGALog(@"screenshot state: %@ %s=%@", [object class], ivar_getName(ivars[i]), value);
 	}
 	free(ivars);
+}
+
+static void agaLogScreenshotState(void) {
+	UIApplication *app = UIApplication.sharedApplication;
+	id manager = [app respondsToSelector:@selector(screenshotManager)] ? [app screenshotManager] : nil;
+	AGALog(@"screenshot state: manager=%@ locked=%d blanked=%d", manager, [[%c(SBLockScreenManager) sharedInstance] isUILocked], agaScreenBlanked());
+	agaLogIvars(manager);
 }
 
 // each step of the path from the buttons to the saved picture, the log shows where it stops
@@ -701,6 +708,7 @@ static void agaLogScreenshotState(void) {
 	AGALog(@"screenshot step 2: button action");
 	agaScreenshotTime = CACurrentMediaTime();
 	agaLogScreenshotState();
+	agaLogIvars((id)self);
 	%orig;
 	AGALog(@"screenshot step 2 returned");
 }
@@ -769,6 +777,104 @@ static void agaLogScreenshotMethods(void) {
 	}
 }
 
+// prints what performTakeScreenshotAction really does on this iOS version
+static BOOL agaRead(uintptr_t address, void *out, size_t size) {
+	vm_size_t read = 0;
+	return vm_read_overwrite(mach_task_self(), address, size, (vm_address_t)out, &read) == KERN_SUCCESS && read == size;
+}
+
+static NSString *agaSymbol(uintptr_t address) {
+	Dl_info info;
+	if (!dladdr((void *)address, &info) || !info.dli_sname) return @"?";
+	return [NSString stringWithFormat:@"%s+%lu", info.dli_sname, (unsigned long)(address - (uintptr_t)info.dli_saddr)];
+}
+
+static NSString *agaString(uintptr_t address) {
+	char text[128] = {0};
+	for (size_t i = 0; i < sizeof(text) - 1; i++) {
+		if (!agaRead(address + i, &text[i], 1) || !text[i]) break;
+	}
+	return [NSString stringWithUTF8String:text] ?: @"?";
+}
+
+// the address built by "adrp reg" followed by "add" or "ldr" on that register
+static BOOL agaPair(uintptr_t pc, uint32_t first, uint32_t second, uintptr_t *address, BOOL *load) {
+	if ((first & 0x9F000000) != 0x90000000 || ((second >> 5) & 31) != (first & 31)) return NO;
+	int64_t pages = (int64_t)((((first >> 5) & 0x7FFFF) << 2) | ((first >> 29) & 3));
+	if (pages & (1 << 20)) pages -= (1 << 21);
+	uintptr_t page = (pc & ~(uintptr_t)0xFFF) + pages * 4096;
+	uint32_t immediate = (second >> 10) & 0xFFF;
+	if ((second & 0xFFC00000) == 0x91000000) *load = NO, *address = page + immediate;
+	else if ((second & 0xFFC00000) == 0xF9400000) *load = YES, *address = page + immediate * 8;
+	else return NO;
+	return YES;
+}
+
+// the selector or pointer a register was loaded with
+static NSString *agaOperand(uintptr_t address, BOOL load, uint32_t reg) {
+	uint64_t value = address;
+	if (load && !agaRead(address, &value, sizeof(value))) return @"unreadable";
+	value &= 0x7FFFFFFFFFFFULL;
+	if (reg == 1) return [NSString stringWithFormat:@"selector %@", agaString(value)];
+	return [NSString stringWithFormat:@"%@ -> %@", agaSymbol(address), agaSymbol(value)];
+}
+
+// follows branch islands and names the selector if the target is an objc_msgSend stub
+static NSString *agaTargetName(uintptr_t target) {
+	for (int hop = 0; hop < 4; hop++) {
+		uint32_t code[2];
+		uintptr_t address;
+		BOOL load;
+		if (!agaRead(target, code, sizeof(code))) break;
+		if ((code[0] & 0xFC000000) == 0x14000000) {
+			int64_t offset = code[0] & 0x3FFFFFF;
+			if (offset & (1 << 25)) offset -= (1 << 26);
+			target += offset * 4;
+			continue;
+		}
+		if (!agaPair(target, code[0], code[1], &address, &load)) break;
+		uint32_t reg = code[0] & 31;
+		if (reg == 1) return agaOperand(address, load, 1);
+		if ((reg == 16 || reg == 17) && !load) {
+			target = address;
+			continue;
+		}
+		break;
+	}
+	return agaSymbol(target);
+}
+
+static void agaDumpMethod(NSString *className, NSString *selectorName) {
+	if (![agaPref(@"logging") boolValue]) return;
+	Method method = class_getInstanceMethod(NSClassFromString(className), NSSelectorFromString(selectorName));
+	if (!method) return;
+	uintptr_t start = (uintptr_t)ptrauth_strip((void *)method_getImplementation(method), ptrauth_key_function_pointer);
+	Dl_info info = {0};
+	dladdr((void *)start, &info);
+	AGALog(@"code: -[%@ %@] at 0x%lx in %s", className, selectorName, (unsigned long)start, info.dli_fname ?: "?");
+	uint32_t code[160];
+	if (!agaRead(start, code, sizeof(code))) {
+		AGAError(@"code: cannot read the method");
+		return;
+	}
+	NSMutableString *hex = [NSMutableString string];
+	for (int i = 0; i < 160; i++) {
+		[hex appendFormat:@"%08x", code[i]];
+		uintptr_t pc = start + i * 4;
+		if ((code[i] & 0x7C000000) == 0x14000000) {
+			int64_t offset = code[i] & 0x3FFFFFF;
+			if (offset & (1 << 25)) offset -= (1 << 26);
+			uintptr_t target = pc + offset * 4;
+			// jumps inside the dumped range are plain control flow
+			if (target < start || target >= start + sizeof(code)) AGALog(@"code: +0x%x branch to %@", i * 4, agaTargetName(target));
+		}
+		uintptr_t address;
+		BOOL load;
+		if (i < 159 && agaPair(pc, code[i], code[i + 1], &address, &load)) AGALog(@"code: +0x%x x%u = %@", i * 4, code[i + 1] & 31, agaOperand(address, load, code[i + 1] & 31));
+	}
+	AGALog(@"code: hex %@", hex);
+}
+
 %ctor {
 	// must exist before any hook runs
 	agaLinks = [NSHashTable weakObjectsHashTable];
@@ -792,6 +898,8 @@ static void agaLogScreenshotMethods(void) {
 		else AGALog(@"hook target found: -[%@ %@]", hook[0], hook[1]);
 	}
 	agaLogScreenshotMethods();
+	// before %init, so this reads the method itself and not our hook
+	agaDumpMethod(@"SBCombinationHardwareButtonActions", @"performTakeScreenshotAction");
 
 	%init;
 }
