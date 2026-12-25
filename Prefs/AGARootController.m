@@ -299,6 +299,15 @@ static UIColor *AGALinkColor(void) {
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
 	return 2;
 }
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
+	return @"idk";
+}
+- (void)tableView:(UITableView *)table willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
+	// keep the text lowercase
+	UILabel *label = ((UITableViewHeaderFooterView *)view).textLabel;
+	label.text = @"idk";
+	label.font = [UIFont systemFontOfSize:13];
+}
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
 	return 35;
 }

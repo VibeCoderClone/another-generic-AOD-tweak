@@ -1,22 +1,20 @@
-diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
-index c1d7ed7..95eade0 100644
---- a/.github/workflows/build.yml
-+++ b/.github/workflows/build.yml
-@@ -1,6 +1,9 @@
- name: Build rootless
- 
- on:
-+  push:
-+    branches: [main]
-+  workflow_dispatch:
-   release:
-     types: [published]
- 
-@@ -44,6 +47,7 @@ jobs:
-           if-no-files-found: error
- 
-       - name: Attach package to release
-+        if: github.event_name == 'release'
-         env:
-           GH_TOKEN: ${{ github.token }}
-           TAG: ${{ github.event.release.tag_name }}
+diff --git a/Prefs/AGARootController.m b/Prefs/AGARootController.m
+index 09229b0..75f4bbb 100644
+--- a/Prefs/AGARootController.m
++++ b/Prefs/AGARootController.m
+@@ -299,6 +299,15 @@ static UIColor *AGALinkColor(void) {
+ - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+ 	return 2;
+ }
++- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
++	return @"idk";
++}
++- (void)tableView:(UITableView *)table willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
++	// keep the text lowercase
++	UILabel *label = ((UITableViewHeaderFooterView *)view).textLabel;
++	label.text = @"idk";
++	label.font = [UIFont systemFontOfSize:13];
++}
+ - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
+ 	return 35;
+ }
