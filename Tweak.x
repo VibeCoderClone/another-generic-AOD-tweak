@@ -122,6 +122,21 @@ static void agaScheduleCapture(void) {
 
 static void agaHide(NSString *reason);
 
+// seconds without input on the lock screen before the AOD comes back
+static const CFTimeInterval agaIdleDelay = 10;
+static CFTimeInterval agaLastActivity;
+static __weak UIViewController *agaPowerDown;
+
+static BOOL agaScreenBlanked(void) {
+	int token;
+	uint64_t blanked = 0;
+	if (notify_register_check("com.apple.springboard.hasBlankedScreen", &token) == NOTIFY_STATUS_OK) {
+		notify_get_state(token, &blanked);
+		notify_cancel(token);
+	}
+	return blanked != 0;
+}
+
 #pragma mark - Refresh rate cap
 
 // 0 means no cap. iOS treats the range as a request and rounds to what the panel can do
@@ -255,6 +270,7 @@ static BOOL agaTurnedOnLowPower;
 
 // -[UIScreen setBrightness:] had no effect from here, so talk to BackBoardServices directly
 static CFTypeRef agaBrightnessLock; // keeps auto-brightness from undoing the dim
+static float agaTarget; // what the screen should stay at while the AOD is up
 
 static float agaGetBrightness(void) {
 	float (*get)(void) = (float (*)(void))dlsym(RTLD_DEFAULT, "BKSDisplayBrightnessGetCurrent");
@@ -271,6 +287,15 @@ static void agaSetBrightness(float level) {
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
 		AGALog(@"brightness check: wanted=%.3f actual=%.3f", level, agaGetBrightness());
 	});
+}
+
+// waking for a notification, the lock transition and Auto-Lock can all set their own brightness
+static void agaEnforceBrightness(void) {
+	if (!agaWindow || agaScreenBlanked()) return;
+	float current = agaGetBrightness();
+	if (fabsf(current - agaTarget) < 0.005) return;
+	AGALog(@"brightness was changed to %.3f, putting back %.3f", current, agaTarget);
+	agaSetBrightness(agaTarget);
 }
 
 static UIViewController *agaCoverSheet(void) {
@@ -399,6 +424,8 @@ static void agaHide(NSString *reason) {
 	[(AGAAODController *)agaWindow.rootViewController stop];
 	agaWindow.hidden = YES;
 	agaWindow = nil;
+	// give the lock screen its full delay before the AOD comes back
+	agaLastActivity = CACurrentMediaTime();
 	agaSetCap(0);
 	agaSetBrightness(agaBrightness);
 	if (agaBrightnessLock) CFRelease(agaBrightnessLock);
@@ -467,9 +494,9 @@ static BOOL agaShow(void) {
 	agaBrightness = agaGetBrightness();
 	CFTypeRef (*create)(CFAllocatorRef) = (CFTypeRef (*)(CFAllocatorRef))dlsym(RTLD_DEFAULT, "BKSDisplayBrightnessTransactionCreate");
 	if (create) agaBrightnessLock = create(kCFAllocatorDefault);
-	float target = agaBrightness * (1 - (dim ? dim.floatValue : 20) / 100);
-	AGALog(@"dimming %.3f -> %.3f (dim=%@)", agaBrightness, target, dim);
-	agaSetBrightness(target);
+	agaTarget = agaBrightness * (1 - (dim ? dim.floatValue : 20) / 100);
+	AGALog(@"dimming %.3f -> %.3f (dim=%@)", agaBrightness, agaTarget, dim);
+	agaSetBrightness(agaTarget);
 
 	BOOL wantLowPower = [agaPref(@"lowPower") boolValue];
 	BOOL alreadyLow = NSProcessInfo.processInfo.lowPowerModeEnabled;
@@ -517,6 +544,39 @@ static void agaDismiss(CFNotificationCenterRef center, void *observer, CFStringR
 	});
 }
 
+// the lock screen camera runs in another process, so its touches never reach us
+static BOOL agaCameraVisible(UIViewController *controller) {
+	if (!controller) return NO;
+	if ([NSStringFromClass(controller.class) containsString:@"Camera"] && controller.isViewLoaded && controller.view.window && !controller.view.hidden) {
+		CGRect seen = CGRectIntersection([controller.view convertRect:controller.view.bounds toView:nil], UIScreen.mainScreen.bounds);
+		if (!CGRectIsNull(seen) && seen.size.width > UIScreen.mainScreen.bounds.size.width / 2 && seen.size.height > UIScreen.mainScreen.bounds.size.height / 2) return YES;
+	}
+	for (UIViewController *child in controller.childViewControllers) {
+		if (agaCameraVisible(child)) return YES;
+	}
+	return agaCameraVisible(controller.presentedViewController);
+}
+
+// runs every second. Doesn't rely on SpringBoard's idle timer to bring the AOD back
+static void agaWatch(void) {
+	if (agaWindow) {
+		agaEnforceBrightness();
+		return;
+	}
+	CFTimeInterval now = CACurrentMediaTime();
+	// the countdown only runs on a lit lock screen
+	if (!enabled || ![[%c(SBLockScreenManager) sharedInstance] isUILocked] || agaScreenBlanked()) {
+		agaLastActivity = now;
+		return;
+	}
+	if (now - agaLastActivity < agaIdleDelay) return;
+	// one attempt per delay, whether or not it works
+	agaLastActivity = now;
+	if (agaPowerDown.view.window || [UIApplication.sharedApplication _accessibilityFrontMostApplication] || agaCameraVisible(agaCoverSheet())) return;
+	AGALog(@"lock screen idle for %.0f s, going back to the AOD", agaIdleDelay);
+	agaShow();
+}
+
 // no dim or Auto-Lock countdown while the AOD is up, whatever Settings or Low Power Mode say
 %hook SBIdleTimerDescriptorFactory
 - (id)idleTimerDescriptorForBehavior:(id)behavior {
@@ -532,15 +592,12 @@ static void agaDismiss(CFNotificationCenterRef center, void *observer, CFStringR
 static BOOL agaHandleAutoLock(id source) {
 	AGALog(@"Auto-Lock expired (from %@): enabled=%d aodVisible=%d", [source class], enabled, agaWindow != nil);
 	if (!enabled) return NO;
-	if (agaWindow) return YES;
-	int token;
-	uint64_t blanked = 0;
-	if (notify_register_check("com.apple.springboard.hasBlankedScreen", &token) == NOTIFY_STATUS_OK) {
-		notify_get_state(token, &blanked);
-		notify_cancel(token);
+	if (agaWindow) {
+		agaEnforceBrightness();
+		return YES;
 	}
 	// never light up a screen that is already off
-	if (blanked) return NO;
+	if (agaScreenBlanked()) return NO;
 	return agaShow();
 }
 
@@ -559,6 +616,7 @@ static BOOL agaHandleAutoLock(id source) {
 // the power off and SOS sliders must stay reachable
 %hook SBPowerDownViewController
 - (void)viewWillAppear:(BOOL)animated {
+	agaPowerDown = (UIViewController *)self;
 	agaHide(@"power off screen");
 	%orig;
 }
@@ -578,6 +636,20 @@ static BOOL agaHandleAutoLock(id source) {
 	%orig;
 	// in case SpringBoard restarted while the AOD had it switched off
 	agaRestoreAssistiveTouch();
+	agaLastActivity = CACurrentMediaTime();
+	NSTimer *watch = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+		agaWatch();
+	}];
+	[NSRunLoop.mainRunLoop addTimer:watch forMode:NSRunLoopCommonModes];
+	// react at once instead of waiting for the next tick
+	[NSNotificationCenter.defaultCenter addObserverForName:UIScreenBrightnessDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+		agaEnforceBrightness();
+	}];
+}
+// any touch or button that reaches SpringBoard restarts the countdown
+- (void)sendEvent:(UIEvent *)event {
+	agaLastActivity = CACurrentMediaTime();
+	%orig;
 }
 - (void)frontDisplayDidChange:(id)display {
 	%orig;

@@ -467,10 +467,15 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[cross stroke];
 	// the clock and date are sized from the Property panel
 	if (AGAIsLabel(_selected)) return;
-	CGRect exact = [self frameOf:_selected];
-	CGPoint end = [self corner:CGPointMake(CGRectGetMaxX(exact), CGRectGetMaxY(exact)) of:_selected];
-	[AGAColor(AGA_CLOCK) setFill];
-	[[UIBezierPath bezierPathWithOvalInRect:CGRectMake(end.x - 8, end.y - 8, 16, 16)] fill];
+	// a pill that follows the outline's bottom right corner, smaller when the box is
+	CGFloat radius = MIN(16, MIN(frame.size.width, frame.size.height) / 2);
+	UIBezierPath *handle = [UIBezierPath bezierPathWithArcCenter:CGPointMake(CGRectGetMaxX(frame) - radius, CGRectGetMaxY(frame) - radius) radius:radius startAngle:0.13 endAngle:M_PI_2 - 0.13 clockwise:YES];
+	// same rotation as the outline
+	[handle applyTransform:CGAffineTransformTranslate(turn, -CGRectGetMidX(frame), -CGRectGetMidY(frame))];
+	handle.lineWidth = 8;
+	handle.lineCapStyle = kCGLineCapRound;
+	[AGAColor(AGA_CLOCK) setStroke];
+	[handle stroke];
 }
 
 - (void)stylePen:(UIBezierPath *)path width:(CGFloat)width color:(UIColor *)color {
