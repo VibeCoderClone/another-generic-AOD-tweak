@@ -209,7 +209,8 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 	apply.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
 	apply.backgroundColor = AGAColor(AGA_BLUE_FILL);
 	apply.layer.cornerRadius = 16;
-	apply.contentEdgeInsets = UIEdgeInsetsMake(6, 16, 6, 16);
+	[apply.widthAnchor constraintEqualToConstant:82].active = YES;
+	[apply.heightAnchor constraintEqualToConstant:32].active = YES;
 	[apply addTarget:self action:@selector(apply) forControlEvents:UIControlEventTouchUpInside];
 	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:apply];
 

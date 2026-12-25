@@ -1,0 +1,12 @@
+diff --git a/Prefs/AGAThemeList.m b/Prefs/AGAThemeList.m
+index 942cfa1..7002f37 100644
+--- a/Prefs/AGAThemeList.m
++++ b/Prefs/AGAThemeList.m
+@@ -210,5 +210,6 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
+ 	apply.backgroundColor = AGAColor(AGA_BLUE_FILL);
+ 	apply.layer.cornerRadius = 16;
+-	apply.contentEdgeInsets = UIEdgeInsetsMake(6, 16, 6, 16);
++	[apply.widthAnchor constraintEqualToConstant:82].active = YES;
++	[apply.heightAnchor constraintEqualToConstant:32].active = YES;
+ 	[apply addTarget:self action:@selector(apply) forControlEvents:UIControlEventTouchUpInside];
+ 	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:apply];
