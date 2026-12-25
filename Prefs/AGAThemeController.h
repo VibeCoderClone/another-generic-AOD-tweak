@@ -10,6 +10,8 @@
 - (instancetype)initWithFrame:(CGRect)frame theme:(NSDictionary *)theme;
 - (void)add:(NSString *)type frame:(CGRect)frame extra:(NSDictionary *)extra;
 - (void)save;
+// Puts the clock, date and widgets back where they started
+- (void)reset;
 @end
 
 @interface AGAThemeController : UIViewController

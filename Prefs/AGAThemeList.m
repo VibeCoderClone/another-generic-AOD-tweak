@@ -42,7 +42,7 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 	}
 	id elements = data[@"elements"] ?: @[];
 	if (![elements isKindOfClass:NSArray.class]) return @"Element list is damaged.";
-	NSDictionary *needs = @{@"shape": NSNull.class, @"picture": NSData.class, @"text": NSString.class, @"pen": NSArray.class};
+	NSDictionary *needs = @{@"shape": NSNull.class, @"picture": NSData.class, @"text": NSString.class, @"pen": NSArray.class, @"time": NSNull.class, @"date": NSNull.class};
 	NSDictionary *fields = @{@"picture": @"image", @"text": @"text", @"pen": @"points"};
 	for (NSDictionary *element in elements) {
 		if (![element isKindOfClass:NSDictionary.class] || !needs[element[@"type"]]) return @"Unknown element type.";

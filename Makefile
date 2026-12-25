@@ -6,6 +6,7 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = AnotherGenericAODTweak
 
 AnotherGenericAODTweak_FILES = Tweak.x
+AnotherGenericAODTweak_FRAMEWORKS = UIKit
 AnotherGenericAODTweak_CFLAGS = -fobjc-arc
 
 include $(THEOS_MAKE_PATH)/tweak.mk

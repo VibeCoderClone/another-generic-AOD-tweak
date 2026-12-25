@@ -1,12 +1,352 @@
+diff --git a/Makefile b/Makefile
+index 26d906e..12fa314 100644
+--- a/Makefile
++++ b/Makefile
+@@ -7,4 +7,5 @@ TWEAK_NAME = AnotherGenericAODTweak
+ 
+ AnotherGenericAODTweak_FILES = Tweak.x
++AnotherGenericAODTweak_FRAMEWORKS = UIKit
+ AnotherGenericAODTweak_CFLAGS = -fobjc-arc
+ 
+diff --git a/Prefs/AGAThemeController.h b/Prefs/AGAThemeController.h
+index 12cae93..5b1b090 100644
+--- a/Prefs/AGAThemeController.h
++++ b/Prefs/AGAThemeController.h
+@@ -11,4 +11,6 @@
+ - (void)add:(NSString *)type frame:(CGRect)frame extra:(NSDictionary *)extra;
+ - (void)save;
++// Puts the clock, date and widgets back where they started
++- (void)reset;
+ @end
+ 
+diff --git a/Prefs/AGAThemeController.m b/Prefs/AGAThemeController.m
+index 4421ad0..a942d47 100644
+--- a/Prefs/AGAThemeController.m
++++ b/Prefs/AGAThemeController.m
+@@ -15,5 +15,12 @@ static BOOL AGAIsPad(void) {
+ 	CGPoint _start;
+ 	CGRect _original;
+-	BOOL _resizing, _dragging;
++	BOOL _resizing, _dragging, _deleted;
++	UIImage *_home;
++	NSArray<NSString *> *_widgets;
++	CGFloat _homeWidth;
++}
++
++static BOOL AGAIsLabel(NSDictionary *element) {
++	return [element[@"type"] isEqual:@"time"] || [element[@"type"] isEqual:@"date"];
+ }
+ 
+@@ -28,4 +35,10 @@ static BOOL AGAIsPad(void) {
+ 		_elements = [NSMutableArray array];
+ 		for (NSDictionary *element in saved[@"elements"]) [_elements addObject:[element mutableCopy]];
++		// written by the tweak in SpringBoard
++		_home = [UIImage imageWithContentsOfFile:@"/var/mobile/Documents/agaodt_home.jpg"];
++		NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Documents/agaodt_home.plist"];
++		_widgets = info[@"widgets"];
++		_homeWidth = [info[@"width"] doubleValue];
++		[self addDefaults];
+ 		[self addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)]];
+ 	}
+@@ -33,4 +46,85 @@ static BOOL AGAIsPad(void) {
+ }
+ 
++// Clock, date and widgets become ordinary elements once, so removing them sticks
++- (void)addDefaults {
++	NSUInteger index = 0;
++	if (_home && _homeWidth > 0 && _widgets.count && ![_theme[@"hasWidgets"] boolValue]) {
++		for (NSString *string in _widgets) {
++			CGRect rect = CGRectFromString(string);
++			NSData *crop = UIImageJPEGRepresentation([self crop:rect], 0.8);
++			if (!crop) continue;
++			[_elements insertObject:[@{@"type": @"picture", @"widget": @YES, @"image": crop, @"x": @(rect.origin.x - _homeWidth / 2), @"y": @(rect.origin.y), @"w": @(rect.size.width), @"h": @(rect.size.height)} mutableCopy] atIndex:index++];
++		}
++		_theme[@"hasWidgets"] = @YES;
++	}
++	if (![_theme[@"hasClock"] boolValue]) {
++		CGFloat date = [_theme[@"date"] doubleValue];
++		[_elements insertObject:[@{@"type": @"date", @"x": @0, @"y": @72, @"w": @0, @"h": @0} mutableCopy] atIndex:index++];
++		[_elements insertObject:[@{@"type": @"time", @"x": @0, @"y": @(72 + date * 1.2), @"w": @0, @"h": @0} mutableCopy] atIndex:index];
++		_theme[@"hasClock"] = @YES;
++	}
++}
++
++- (void)reset {
++	[_elements filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *element, NSDictionary *bindings) {
++		return !AGAIsLabel(element) && !element[@"widget"];
++	}]];
++	[_theme removeObjectsForKeys:@[@"hasClock", @"hasWidgets"]];
++	_selected = nil;
++	[self addDefaults];
++	[self save];
++}
++
++// part of the home screen picture, rect in screen points
++- (UIImage *)crop:(CGRect)rect {
++	CGFloat scale = CGImageGetWidth(_home.CGImage) / _homeWidth;
++	CGImageRef part = CGImageCreateWithImageInRect(_home.CGImage, CGRectApplyAffineTransform(rect, CGAffineTransformMakeScale(scale, scale)));
++	if (!part) return nil;
++	UIImage *image = [UIImage imageWithCGImage:part];
++	CGImageRelease(part);
++	return image;
++}
++
++- (void)drawBackground {
++	if (!_home || _homeWidth <= 0) return;
++	CGFloat fit = self.bounds.size.width / _homeWidth;
++	[_home drawInRect:CGRectMake(0, 0, self.bounds.size.width, _home.size.height * self.bounds.size.width / _home.size.width)];
++	if ([_theme[@"hasWidgets"] boolValue]) {
++		// cover the original widgets with the wallpaper right beside them
++		for (NSString *string in _widgets) {
++			CGRect rect = CGRectInset(CGRectFromString(string), -2, -2);
++			CGFloat x = rect.origin.x >= 6 ? rect.origin.x - 4 : CGRectGetMaxX(rect) + 2;
++			UIImage *strip = [self crop:CGRectMake(x, rect.origin.y, 2, rect.size.height)];
++			CGRect target = CGRectApplyAffineTransform(rect, CGAffineTransformMakeScale(fit, fit));
++			CGContextSaveGState(UIGraphicsGetCurrentContext());
++			[[UIBezierPath bezierPathWithRoundedRect:target cornerRadius:22] addClip];
++			[strip drawInRect:target];
++			CGContextRestoreGState(UIGraphicsGetCurrentContext());
++		}
++	}
++	[[UIColor colorWithWhite:0 alpha:0.35] setFill];
++	UIRectFillUsingBlendMode(self.bounds, kCGBlendModeNormal);
++}
++
++- (NSString *)textOf:(NSDictionary *)element {
++	NSDateFormatter *formatter = [NSDateFormatter new];
++	[formatter setLocalizedDateFormatFromTemplate:[element[@"type"] isEqual:@"time"] ? @"jmm" : @"EEEEMMMMd"];
++	if ([element[@"type"] isEqual:@"time"]) {
++		// no AM/PM, like the lock screen
++		formatter.dateFormat = [[formatter.dateFormat stringByReplacingOccurrencesOfString:@"a" withString:@""] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
++	}
++	return [formatter stringFromDate:NSDate.date];
++}
++
++- (NSDictionary *)styleOf:(NSDictionary *)element {
++	return @{NSFontAttributeName: [UIFont systemFontOfSize:[_theme[element[@"type"]] doubleValue] weight:UIFontWeightSemibold], NSForegroundColorAttributeName: AGAColor([_theme[@"color"] unsignedIntValue])};
++}
++
++// the X sits on the top left corner of the selection box, kept on screen
++- (CGPoint)deletePoint {
++	CGRect frame = CGRectInset([self frameOf:_selected], -4, -4);
++	return CGPointMake(MAX(16, frame.origin.x), MAX(16, frame.origin.y));
++}
++
+ - (void)save {
+ 	_theme[@"elements"] = _elements;
+@@ -42,9 +136,14 @@ static BOOL AGAIsPad(void) {
+ 
+ - (CGRect)frameOf:(NSDictionary *)element {
++	if (AGAIsLabel(element)) {
++		// x is the offset of the text's centre, size follows the font
++		CGSize size = [[self textOf:element] sizeWithAttributes:[self styleOf:element]];
++		return CGRectMake(CGRectGetMidX(self.bounds) + [element[@"x"] doubleValue] - size.width / 2, [element[@"y"] doubleValue], size.width, size.height);
++	}
+ 	return CGRectMake(CGRectGetMidX(self.bounds) + [element[@"x"] doubleValue], [element[@"y"] doubleValue], [element[@"w"] doubleValue], [element[@"h"] doubleValue]);
+ }
+ 
+ - (void)setFrame:(CGRect)frame of:(NSMutableDictionary *)element {
+-	element[@"x"] = @(frame.origin.x - CGRectGetMidX(self.bounds));
++	element[@"x"] = @((AGAIsLabel(element) ? CGRectGetMidX(frame) : frame.origin.x) - CGRectGetMidX(self.bounds));
+ 	element[@"y"] = @(frame.origin.y);
+ 	element[@"w"] = @(frame.size.width);
+@@ -61,13 +160,6 @@ static BOOL AGAIsPad(void) {
+ }
+ 
+-- (void)drawCentered:(NSString *)text size:(CGFloat)size y:(CGFloat)y {
+-	NSDictionary *style = @{NSFontAttributeName: [UIFont systemFontOfSize:size weight:UIFontWeightSemibold], NSForegroundColorAttributeName: AGAColor([_theme[@"color"] unsignedIntValue])};
+-	[text drawAtPoint:CGPointMake(CGRectGetMidX(self.bounds) - [text sizeWithAttributes:style].width / 2, y) withAttributes:style];
+-}
+-
+ - (void)drawRect:(CGRect)rect {
+-	CGFloat date = [_theme[@"date"] doubleValue];
+-	[self drawCentered:@"Thursday, December 24" size:date y:72];
+-	[self drawCentered:@"9:41" size:[_theme[@"time"] doubleValue] y:72 + date * 1.2];
++	[self drawBackground];
+ 
+ 	for (NSMutableDictionary *element in _elements) {
+@@ -76,5 +168,7 @@ static BOOL AGAIsPad(void) {
+ 		CGContextRef context = UIGraphicsGetCurrentContext();
+ 		CGContextSaveGState(context);
+-		if ([type isEqualToString:@"shape"]) {
++		if (AGAIsLabel(element)) {
++			[[self textOf:element] drawAtPoint:frame.origin withAttributes:[self styleOf:element]];
++		} else if ([type isEqualToString:@"shape"]) {
+ 			[AGAColor(AGA_ORANGE) setFill];
+ 			[[UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:12] fill];
+@@ -82,6 +176,10 @@ static BOOL AGAIsPad(void) {
+ 			UIImage *image = [_images objectForKey:element[@"image"]];
+ 			if (!image && (image = [UIImage imageWithData:element[@"image"]])) [_images setObject:image forKey:element[@"image"]];
+-			[[UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:12] addClip];
++			[[UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:element[@"widget"] ? 22 : 12] addClip];
+ 			[image drawInRect:frame];
++			if (element[@"widget"]) {
++				[[UIColor colorWithWhite:0 alpha:0.35] setFill];
++				UIRectFillUsingBlendMode(frame, kCGBlendModeNormal);
++			}
+ 		} else if ([type isEqualToString:@"text"]) {
+ 			[element[@"text"] drawInRect:frame withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:frame.size.height / 1.2 weight:UIFontWeightSemibold], NSForegroundColorAttributeName: AGAColor(AGA_TEXT)}];
+@@ -105,4 +203,21 @@ static BOOL AGAIsPad(void) {
+ 		[AGAColor(0x636366) setStroke];
+ 		[outline stroke];
++		CGPoint corner = [self deletePoint];
++		[AGAColor(0x2c2c2e) setFill];
++		UIBezierPath *circle = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(corner.x - 14, corner.y - 14, 28, 28)];
++		[circle fill];
++		circle.lineWidth = 1.5;
++		[circle stroke];
++		UIBezierPath *cross = [UIBezierPath bezierPath];
++		[cross moveToPoint:CGPointMake(corner.x - 5, corner.y - 5)];
++		[cross addLineToPoint:CGPointMake(corner.x + 5, corner.y + 5)];
++		[cross moveToPoint:CGPointMake(corner.x + 5, corner.y - 5)];
++		[cross addLineToPoint:CGPointMake(corner.x - 5, corner.y + 5)];
++		cross.lineWidth = 2.5;
++		cross.lineCapStyle = kCGLineCapRound;
++		[AGAColor(AGA_TEXT) setStroke];
++		[cross stroke];
++		// the clock and date are sized from the Property panel
++		if (AGAIsLabel(_selected)) return;
+ 		// resize handle around the bottom right corner
+ 		UIBezierPath *handle = [UIBezierPath bezierPathWithArcCenter:CGPointMake(CGRectGetMaxX(frame) - 15, CGRectGetMaxY(frame) - 15) radius:15 startAngle:0.13 endAngle:M_PI_2 - 0.13 clockwise:YES];
+@@ -142,7 +257,15 @@ static BOOL AGAIsPad(void) {
+ 	_start = [touches.anyObject locationInView:self];
+ 	_dragging = NO;
++	CGPoint corner = _selected ? [self deletePoint] : CGPointZero;
++	_deleted = _selected && hypot(_start.x - corner.x, _start.y - corner.y) < 22;
++	if (_deleted) {
++		[_elements removeObjectIdenticalTo:_selected];
++		_selected = nil;
++		[self save];
++		return;
++	}
+ 	// the resize handle works with any tool
+ 	CGRect selected = _selected ? [self frameOf:_selected] : CGRectNull;
+-	_resizing = _selected && hypot(_start.x - CGRectGetMaxX(selected), _start.y - CGRectGetMaxY(selected)) < 30;
++	_resizing = _selected && !AGAIsLabel(_selected) && hypot(_start.x - CGRectGetMaxX(selected), _start.y - CGRectGetMaxY(selected)) < 30;
+ 	if (_resizing) {
+ 		_original = selected;
+@@ -158,4 +281,5 @@ static BOOL AGAIsPad(void) {
+ 
+ - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
++	if (_deleted) return;
+ 	CGPoint point = [touches.anyObject locationInView:self];
+ 	CGFloat dx = point.x - _start.x, dy = point.y - _start.y;
+@@ -177,4 +301,5 @@ static BOOL AGAIsPad(void) {
+ 
+ - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
++	if (_deleted) return;
+ 	CGPoint point = [touches.anyObject locationInView:self];
+ 	if (_resizing) {
+@@ -357,4 +482,8 @@ static BOOL AGAIsPad(void) {
+ 		}
+ 	}
++	UIButton *reset = [self button:CGRectMake(20, 226, 272, 40) title:@"Reset clock, date and widgets" in:_panel action:@selector(reset)];
++	reset.titleLabel.font = [UIFont systemFontOfSize:15];
++	reset.backgroundColor = AGAColor(0x2c2c2e);
++	reset.layer.cornerRadius = 10;
+ 	[self refreshValues];
+ 	[self.view addSubview:_panel];
+@@ -461,4 +590,8 @@ static BOOL AGAIsPad(void) {
+ }
+ 
++- (void)reset {
++	[_canvas reset];
++}
++
+ - (void)refreshValues {
+ 	_timeLabel.text = [_canvas.theme[@"time"] stringValue];
 diff --git a/Prefs/AGAThemeList.m b/Prefs/AGAThemeList.m
-index 942cfa1..7002f37 100644
+index 7002f37..cf70640 100644
 --- a/Prefs/AGAThemeList.m
 +++ b/Prefs/AGAThemeList.m
-@@ -210,5 +210,6 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
- 	apply.backgroundColor = AGAColor(AGA_BLUE_FILL);
- 	apply.layer.cornerRadius = 16;
--	apply.contentEdgeInsets = UIEdgeInsetsMake(6, 16, 6, 16);
-+	[apply.widthAnchor constraintEqualToConstant:82].active = YES;
-+	[apply.heightAnchor constraintEqualToConstant:32].active = YES;
- 	[apply addTarget:self action:@selector(apply) forControlEvents:UIControlEventTouchUpInside];
- 	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:apply];
+@@ -43,5 +43,5 @@ static NSString *AGAThemeError(NSDictionary *theme) {
+ 	id elements = data[@"elements"] ?: @[];
+ 	if (![elements isKindOfClass:NSArray.class]) return @"Element list is damaged.";
+-	NSDictionary *needs = @{@"shape": NSNull.class, @"picture": NSData.class, @"text": NSString.class, @"pen": NSArray.class};
++	NSDictionary *needs = @{@"shape": NSNull.class, @"picture": NSData.class, @"text": NSString.class, @"pen": NSArray.class, @"time": NSNull.class, @"date": NSNull.class};
+ 	NSDictionary *fields = @{@"picture": @"image", @"text": @"text", @"pen": @"points"};
+ 	for (NSDictionary *element in elements) {
+diff --git a/Tweak.x b/Tweak.x
+index 4884c7d..a7fa250 100644
+--- a/Tweak.x
++++ b/Tweak.x
+@@ -1,2 +1,4 @@
++#import <UIKit/UIKit.h>
++#import <dlfcn.h>
+ #import <CoreFoundation/CoreFoundation.h>
+ #import <Foundation/Foundation.h>
+@@ -31,4 +33,74 @@ static void agaLog(NSString *str) {
+ }
+ 
++@interface SBIconView : UIView
++- (id)icon;
++@end
++
++@interface SBLockScreenManager : NSObject
+++ (instancetype)sharedInstance;
++- (BOOL)isUILocked;
++@end
++
++@interface UIApplication (AGA)
++- (id)_accessibilityFrontMostApplication;
++@end
++
++@interface SBHomeScreenViewController : UIViewController
++@end
++
++static __weak UIViewController *agaHome;
++static NSUInteger agaRequest;
++
++static void agaFindWidgets(UIView *view, NSMutableArray *frames) {
++	if ([view isKindOfClass:NSClassFromString(@"SBIconView")] && [NSStringFromClass([[(SBIconView *)view icon] class]) containsString:@"Widget"]) {
++		CGRect frame = [view convertRect:view.bounds toView:nil];
++		// only the page on screen
++		if (!view.hidden && CGRectContainsRect(CGRectInset(UIScreen.mainScreen.bounds, -1, -1), frame)) [frames addObject:NSStringFromCGRect(frame)];
++		return;
++	}
++	for (UIView *child in view.subviews) agaFindWidgets(child, frames);
++}
++
++static void agaCapture(void) {
++	if (!enabled || !agaHome) return;
++	if ([UIApplication.sharedApplication _accessibilityFrontMostApplication]) return;
++	if ([[%c(SBLockScreenManager) sharedInstance] isUILocked]) return;
++
++	// returns a +1 object
++	void *(*screenImage)(void) = (void *(*)(void))dlsym(RTLD_DEFAULT, "_UICreateScreenUIImage");
++	if (!screenImage) return;
++	UIImage *image = (__bridge_transfer UIImage *)screenImage();
++	if (!image) return;
++
++	NSMutableArray *widgets = [NSMutableArray array];
++	agaFindWidgets(agaHome.view, widgets);
++	[UIImageJPEGRepresentation(image, 0.85) writeToFile:@"/var/mobile/Documents/agaodt_home.jpg" atomically:YES];
++	[@{@"width": @(UIScreen.mainScreen.bounds.size.width), @"widgets": widgets} writeToFile:@"/var/mobile/Documents/agaodt_home.plist" atomically:YES];
++	agaLog(@"home screen captured");
++}
++
++// waits for the animation to settle, only the latest request runs
++static void agaScheduleCapture(void) {
++	NSUInteger request = ++agaRequest;
++	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
++		if (request == agaRequest) agaCapture();
++	});
++}
++
++%hook SBHomeScreenViewController
++- (void)viewDidAppear:(BOOL)animated {
++	%orig;
++	agaHome = self;
++	agaScheduleCapture();
++}
++%end
++
++%hook SpringBoard
++- (void)frontDisplayDidChange:(id)display {
++	%orig;
++	agaScheduleCapture();
++}
++%end
++
+ %hook SBSleepWakeHardwareButtonInteraction
+ - (void)_performSleep {
