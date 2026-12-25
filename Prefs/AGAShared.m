@@ -13,10 +13,6 @@ void AGASet(NSString *key, id value) {
 	CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), kChanged, NULL, NULL, YES);
 }
 
-UIColor *AGAColor(uint32_t rgb) {
-	return [UIColor colorWithRed:((rgb >> 16) & 0xff) / 255.0 green:((rgb >> 8) & 0xff) / 255.0 blue:(rgb & 0xff) / 255.0 alpha:1];
-}
-
 @implementation AGAPage
 - (void)viewDidLoad {
 	[super viewDidLoad];

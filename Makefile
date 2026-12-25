@@ -1,12 +1,12 @@
-TARGET := iphone:clang:latest:7.0
+TARGET := iphone:clang:latest:15.0
 INSTALL_TARGET_PROCESSES = SpringBoard
 ARCHS = arm64e
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = AnotherGenericAODTweak
 
-AnotherGenericAODTweak_FILES = Tweak.x
-AnotherGenericAODTweak_FRAMEWORKS = UIKit
+AnotherGenericAODTweak_FILES = Tweak.x Prefs/AGACanvas.m
+AnotherGenericAODTweak_FRAMEWORKS = UIKit CoreGraphics
 AnotherGenericAODTweak_CFLAGS = -fobjc-arc
 
 include $(THEOS_MAKE_PATH)/tweak.mk
