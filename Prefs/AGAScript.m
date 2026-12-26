@@ -3,8 +3,6 @@
 #import "AGALua.h"
 #import "AGAShared.h"
 
-// the master lock, keep it NO until there is a permission prompt
-static const BOOL agaScriptsAvailable = NO;
 static NSString *const agaGrants = @"scriptPermissions";
 
 static NSString *agaScriptOf(NSDictionary *item) {
@@ -33,10 +31,14 @@ void AGAScriptSetPermissions(NSDictionary *item, AGAPermission permissions) {
 	AGASet(agaGrants, grants);
 }
 
+// scripts can print any bytes, not only UTF-8
+static NSString *agaString(const char *text) {
+	return @(text) ?: [NSString stringWithCString:text encoding:NSISOLatin1StringEncoding];
+}
+
 NSString *AGAScriptRun(NSDictionary *item, NSString **error) {
 	NSString *refused = nil;
-	if (!agaScriptsAvailable) refused = @"Scripting is not available yet.";
-	else if (![AGAGet(@"scripting", @NO) boolValue]) refused = @"Scripting is turned off in Settings.";
+	if (![AGAGet(@"scripting", @NO) boolValue]) refused = @"Scripting is turned off in Settings.";
 	else if (!agaScriptOf(item)) refused = @"This theme has no script.";
 	else if (!(AGAScriptPermissions(item) & AGAPermissionRun)) refused = @"This theme is not allowed to run.";
 	if (refused) {
@@ -46,8 +48,8 @@ NSString *AGAScriptRun(NSDictionary *item, NSString **error) {
 	NSData *source = [agaScriptOf(item) dataUsingEncoding:NSUTF8StringEncoding];
 	char *failure = NULL;
 	char *output = AGALuaRun(source.bytes, source.length, &failure);
-	NSString *printed = failure ? nil : @(output ?: "");
-	if (error) *error = failure ? @(failure) : nil;
+	NSString *printed = failure ? nil : agaString(output ?: "");
+	if (error) *error = failure ? agaString(failure) : nil;
 	free(output);
 	free(failure);
 	return printed;

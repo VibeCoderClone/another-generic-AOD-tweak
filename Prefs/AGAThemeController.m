@@ -60,6 +60,7 @@
 		_canvas.layer.borderColor = AGAColor(AGA_GRAY).CGColor;
 	}
 	_canvas.changed = _changed;
+	_canvas.name = self.name;
 	self.view.tintColor = AGAColor(AGA_BLUE);
 	_zoom = 1;
 	// two fingers zoom and pan, one finger keeps editing
@@ -154,7 +155,7 @@ static NSArray<NSArray *> *AGAShapeChoices(void) {
 	if (shape) {
 		_canvas.shape = name;
 		// a selected shape is changed in place, otherwise this is what gets drawn next
-		if ([selected[@"type"] isEqual:@"shape"] && ![selected[@"locked"] boolValue]) [_canvas setShape:name of:selected];
+		if ([selected[@"type"] isEqual:@"shape"] && ![_canvas flag:@"locked" of:selected]) [_canvas setShape:name of:selected];
 		else [self pick:button];
 	} else {
 		_canvas.pen = name;

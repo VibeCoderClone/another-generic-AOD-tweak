@@ -2,6 +2,7 @@
 #import <sys/utsname.h>
 #import "AGALog.h"
 #import "AGAShared.h"
+#import "AGALua.h"
 #import "AGAThemeList.h"
 
 #pragma mark - Banner
@@ -158,7 +159,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	return 4;
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-	return [@[@2, @12, @1, @5][section] integerValue];
+	return [@[@2, @12, @2, @5][section] integerValue];
 }
 - (NSString *)headerForSection:(NSInteger)section {
 	return @[@"", @"Performance", @"Experimental", @"Get help"][section];
@@ -253,7 +254,16 @@ static UIImage *AGARowIcon(NSString *name) {
 			default: return [self timeCell:@"Quiet until" icon:AGARowIcon(@"sunrise") key:@"quietEnd" fallback:7];
 		}
 	}
-	if (path.section == 2) return [self switchCell:@"Scripting (Lua)" icon:AGARowIcon(@"code") subtitle:@"Themes don't run scripts yet" key:@"scripting" fallback:NO];
+	if (path.section == 2 && path.row == 0) return [self switchCell:@"Scripting (Lua)" icon:AGARowIcon(@"code") subtitle:@"Run theme scripts from Property" key:@"scripting" fallback:NO];
+	if (path.section == 2) {
+		UITableViewCell *test = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+		test.textLabel.text = @"Run Lua quick test";
+		test.textLabel.textColor = UIColor.systemBlueColor;
+		test.imageView.image = AGARowIcon(@"activity");
+		test.imageView.tintColor = UIColor.systemBlueColor;
+		test.accessibilityTraits = UIAccessibilityTraitButton;
+		return test;
+	}
 	if (path.row == 4) return [self switchCell:@"Enable Logging" icon:AGARowIcon(@"scroll-text") subtitle:@"Verbose, for bug reports" key:@"logging" fallback:NO];
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.textLabel.text = @[@"Dump log", @"Dump sysinfo", @"View verbose log", @"Wipe log"][path.row];
@@ -264,10 +274,14 @@ static UIImage *AGARowIcon(NSString *name) {
 	return cell;
 }
 - (BOOL)tableView:(UITableView *)table shouldHighlightRowAtIndexPath:(NSIndexPath *)path {
-	return path.section == 3 && path.row < 4;
+	return (path.section == 3 && path.row < 4) || (path.section == 2 && path.row == 1);
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
 	[table deselectRowAtIndexPath:path animated:YES];
+	if (path.section == 2 && path.row == 1) {
+		[self runLuaTest];
+		return;
+	}
 	if (path.section != 3 || path.row > 3) return;
 	if (path.row == 3) {
 		[self confirmWipeLog];
@@ -307,6 +321,17 @@ static UIImage *AGARowIcon(NSString *name) {
 		viewer.view = text;
 		[self.navigationController pushViewController:viewer animated:YES];
 	}
+}
+// built in scripts only, so it runs even with Scripting off
+- (void)runLuaTest {
+	char *report = AGALuaSelfTest();
+	NSString *result = report ? @(report) : nil;
+	free(report);
+	AGALog(@"lua quick test:\n%@", result);
+	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Lua quick test" message:result ?: @"The test could not run." preferredStyle:UIAlertControllerStyleAlert];
+	[alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+	alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	[self presentViewController:alert animated:YES completion:nil];
 }
 - (void)confirmWipeLog {
 	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Wipe log?" message:@"This deletes the verbose log, including the older rotated copy." preferredStyle:UIAlertControllerStyleAlert];
@@ -467,9 +492,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	text.editable = NO;
 	text.font = [UIFont systemFontOfSize:16];
 	text.textContainerInset = UIEdgeInsetsMake(16, 12, 16, 12);
-	text.text = row == 0
-		? @"• Adjustable return to AOD delay\n• View tab in Layers (empty for now)\n• Selectable vector points\n• Masks survive reordering\n• Hold a layer for its menu\n• iPad themes\n• Pinch zoom follows your fingers\n• Better transparency and layer previews"
-		: @"Developed by " AGA_DEVELOPER "\nDesigned by " AGA_DESIGNER "\n\nIcons: Lucide\nScripting engine: LuaJIT";
+	text.text = @"XD";
 	page.view = text;
 	[self.navigationController pushViewController:page animated:YES];
 }

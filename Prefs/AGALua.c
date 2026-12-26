@@ -128,3 +128,32 @@ char *AGALuaRun(const char *source, size_t length, char **error) {
 	free(run);
 	return output;
 }
+
+char *AGALuaSelfTest(void) {
+	// expect is the exact output, or with fails set a part of the error
+	static const struct { const char *name, *script, *expect; int fails; } checks[] = {
+		{"basics", "local t = {3, 1, 2} table.sort(t) print(table.concat(t, ','), math.floor(7 / 2), ('aga'):upper())", "1,2,3\t3\tAGA\n", 0},
+		{"aga API", "aga.log(aga.api)", "1\n", 0},
+		{"no files or system", "print(io, os, require, package, ffi, debug)", "nil\tnil\tnil\tnil\tnil\tnil\n", 0},
+		{"no code loading", "print(load, loadstring, loadfile, dofile, string.dump)", "nil\tnil\tnil\tnil\tnil\n", 0},
+		{"errors are reported", "error('boom')", "boom", 1},
+		{"memory limit", "local t = {} for i = 1, 1e7 do t[i] = ('x'):rep(1024) .. i end", "memory", 1},
+		{"time limit", "while true do pcall(function() while true do end end) end", "too long", 1},
+	};
+	size_t count = sizeof(checks) / sizeof(*checks), used = 0, passed = 0, size = 2048;
+	char *report = calloc(1, size);
+	if (!report) return NULL;
+	for (size_t i = 0; i < count; i++) {
+		char *error = NULL;
+		char *output = AGALuaRun(checks[i].script, strlen(checks[i].script), &error);
+		int ok = checks[i].fails ? error && strstr(error, checks[i].expect) : !error && output && !strcmp(output, checks[i].expect);
+		passed += ok;
+		used += snprintf(report + used, size - used, "%s  %s\n", ok ? "PASS" : "FAIL", checks[i].name);
+		if (!ok) used += snprintf(report + used, size - used, "      got: %.80s\n", error ? error : output ? output : "");
+		if (used >= size) used = size - 1;
+		free(output);
+		free(error);
+	}
+	snprintf(report + used, size - used, "\n%zu of %zu passed", passed, count);
+	return report;
+}

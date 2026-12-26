@@ -1,6 +1,6 @@
 #import <Foundation/Foundation.h>
 
-// Frame for theme scripts. Nothing calls it yet, and it refuses to run anything.
+// Theme scripts. Only the editor's script page runs them for now.
 // A theme item is {name, data}, its script is the string data[@"script"]
 
 typedef NS_OPTIONS(NSUInteger, AGAPermission) {

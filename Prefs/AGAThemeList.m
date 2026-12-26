@@ -51,6 +51,16 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 	}
 	NSArray *canvas = data[@"canvas"];
 	if (canvas && (![canvas isKindOfClass:NSArray.class] || canvas.count != 2 || !AGASaneNumber(canvas[0], 4000) || !AGASaneNumber(canvas[1], 4000) || [canvas[0] doubleValue] < 100 || [canvas[1] doubleValue] < 100)) return @"Bad canvas size.";
+	id script = data[@"script"];
+	if (script && (![script isKindOfClass:NSString.class] || [script length] > 64 * 1024)) return @"The script is damaged or too long.";
+	id groups = data[@"groups"] ?: @[];
+	if (![groups isKindOfClass:NSArray.class]) return @"Group list is damaged.";
+	for (NSDictionary *group in groups) {
+		if (![group isKindOfClass:NSDictionary.class] || ![group[@"uid"] isKindOfClass:NSString.class] || ![group[@"name"] isKindOfClass:NSString.class]) return @"A group is damaged.";
+		for (NSString *key in @[@"hidden", @"locked", @"collapsed"]) {
+			if (group[key] && !AGASaneNumber(group[key], 1)) return @"A group has a bad setting.";
+		}
+	}
 	id elements = data[@"elements"] ?: @[];
 	if (![elements isKindOfClass:NSArray.class]) return @"Element list is damaged.";
 	NSDictionary *needs = @{@"shape": NSNull.class, @"picture": NSData.class, @"text": NSString.class, @"pen": NSArray.class, @"time": NSNull.class, @"date": NSNull.class};
@@ -64,7 +74,7 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 			if (element[key] && !AGASaneNumber(element[key], 10000)) return @"An element has a bad setting.";
 		}
 		if (element[@"color"] && !AGASaneNumber(element[@"color"], 0xffffff)) return @"An element has a bad color.";
-		for (NSString *key in @[@"shape", @"media", @"kind", @"uid", @"maskID"]) {
+		for (NSString *key in @[@"shape", @"media", @"kind", @"uid", @"maskID", @"group"]) {
 			if (element[key] && ![element[key] isKindOfClass:NSString.class]) return @"An element is damaged.";
 		}
 		NSString *field = fields[element[@"type"]];
@@ -375,6 +385,7 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 		weakSelf.item = item;
 		AGAUpdate(identifier, data, NO);
 	}];
+	editor.name = self.item[@"name"];
 	[self presentViewController:editor animated:YES completion:nil];
 }
 - (void)viewDidLayoutSubviews {
@@ -576,6 +587,7 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 	AGAThemeController *editor = [[AGAThemeController alloc] initWithTheme:theme[@"data"] changed:^(NSDictionary *data) {
 		AGAUpdate(identifier, data, YES);
 	}];
+	editor.name = theme[@"name"];
 	[self presentViewController:editor animated:YES completion:nil];
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {

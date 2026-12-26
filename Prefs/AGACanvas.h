@@ -1,4 +1,5 @@
 #import "AGAShared.h"
+#import "AGAGroups.h"
 
 #define AGA_MEDIA_DIR @"/var/mobile/Documents/agaodt_media"
 
@@ -20,6 +21,7 @@ static inline BOOL AGALocksAspect(NSDictionary *element) {
 
 @interface AGACanvas : UIView
 @property (nonatomic, strong) NSMutableDictionary *theme;
+@property (nonatomic, copy) NSString *name;
 @property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *elements;
 @property (nonatomic, copy) NSString *tool;
 @property (nonatomic, copy) void (^wantsText)(CGPoint point);
@@ -52,8 +54,17 @@ static inline BOOL AGALocksAspect(NSDictionary *element) {
 - (BOOL)isMatte:(NSDictionary *)element;
 // makes mask the invisible mask of element, or releases element when mask is nil
 - (void)maskLayer:(NSMutableDictionary *)element with:(NSMutableDictionary *)mask;
-// index counts from the back of the canvas
-- (void)moveElement:(NSMutableDictionary *)element toIndex:(NSUInteger)index;
+// a row of the layer list (AGALayerRows) was dragged
+- (void)moveRow:(NSUInteger)from toRow:(NSUInteger)to;
+
+@property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *groups;
+- (void)addGroup;
+// nil takes the element out of its group
+- (void)setGroup:(NSDictionary *)group of:(NSMutableDictionary *)element;
+// layers are kept unless withLayers is YES
+- (void)removeGroup:(NSMutableDictionary *)group withLayers:(BOOL)withLayers;
+// hidden or locked, by itself or by its group
+- (BOOL)flag:(NSString *)key of:(NSDictionary *)element;
 
 // what the Shape tool draws: "rect", "square", "circle" or "star"
 @property (nonatomic, copy) NSString *shape;

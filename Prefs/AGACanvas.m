@@ -192,8 +192,11 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		[_theme addEntriesFromDictionary:saved];
 		_elements = [NSMutableArray array];
 		for (NSDictionary *element in saved[@"elements"]) [_elements addObject:[element mutableCopy]];
+		_groups = [NSMutableArray array];
+		for (NSDictionary *group in saved[@"groups"]) [_groups addObject:[group mutableCopy]];
 		[self addDefaults];
 		[self linkMasks];
+		AGAGroupsNormalize(_elements, _groups);
 		_anchor = -1;
 		AGALog(@"canvas: frame=%@ elements=%lu", NSStringFromCGRect(frame), (unsigned long)_elements.count);
 		[self addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)]];
@@ -267,9 +270,12 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 - (void)save {
 	[self linkMasks];
+	AGAGroupsNormalize(_elements, _groups);
 	_theme[@"elements"] = _elements;
 	NSMutableDictionary *copy = [_theme mutableCopy];
 	copy[@"elements"] = [[NSArray alloc] initWithArray:_elements copyItems:YES];
+	// themes without groups stay as they were
+	copy[@"groups"] = _groups.count ? [[NSArray alloc] initWithArray:_groups copyItems:YES] : nil;
 	if (self.changed) self.changed(copy);
 	[self setNeedsDisplay];
 	if (self.saved) self.saved();
@@ -408,7 +414,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	view.transform = CGAffineTransformMakeRotation([self value:@"rot" of:element] * M_PI / 180);
 	// a matte only lends its shape: invisible, but still selectable and movable
 	view.alpha = [self isMatte:element] ? 0 : [self value:@"alpha" of:element] / 100;
-	view.hidden = [element[@"hidden"] boolValue];
+	view.hidden = [self flag:@"hidden" of:element];
 	view.layer.cornerRadius = [element[@"type"] isEqual:@"picture"] ? [self value:@"radius" of:element] : 0;
 	view.media.frame = [self contentOf:element in:view.bounds];
 }
@@ -623,7 +629,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[AGAColor(0x636366) setStroke];
 	[outline stroke];
 	// a locked layer shows its outline only
-	if ([_selected[@"locked"] boolValue]) return;
+	if ([self flag:@"locked" of:_selected]) return;
 	[self drawPoints];
 	CGPoint corner = [self deletePoint];
 	[AGAColor(0x2c2c2e) setFill];
@@ -656,7 +662,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 #pragma mark - Vector points
 
 - (BOOL)canEditPoints {
-	return [_selected[@"vector"] boolValue] && ![_selected[@"locked"] boolValue] && ![_selected[@"hidden"] boolValue]
+	return [_selected[@"vector"] boolValue] && ![self flag:@"locked" of:_selected] && ![self flag:@"hidden" of:_selected]
 		&& ([_tool isEqualToString:@"move"] || ([_tool isEqualToString:@"pen"] && [_pen isEqualToString:@"vector"]));
 }
 
@@ -832,7 +838,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 - (NSMutableDictionary *)elementAt:(CGPoint)point {
 	for (NSMutableDictionary *element in _elements.reverseObjectEnumerator) {
-		if ([element[@"hidden"] boolValue] || [element[@"locked"] boolValue]) continue;
+		if ([self flag:@"hidden" of:element] || [self flag:@"locked" of:element]) continue;
 		UIView *view = [_views objectForKey:element];
 		if (!view || view.hidden || !CGRectContainsPoint(CGRectInset(view.bounds, -8, -8), [self convertPoint:point toView:view])) continue;
 		NSDictionary *mask = [self maskOf:element];
@@ -860,7 +866,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		return;
 	}
 	_anchor = -1;
-	BOOL locked = [_selected[@"locked"] boolValue];
+	BOOL locked = [self flag:@"locked" of:_selected];
 	CGPoint corner = _selected ? [self deletePoint] : CGPointZero;
 	_deleted = _selected && !locked && hypot(_start.x - corner.x, _start.y - corner.y) < 22;
 	if (_deleted) {
@@ -910,7 +916,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 			CGPoint local = CGPointApplyAffineTransform(CGPointMake(dx, dy), CGAffineTransformMakeRotation(-[self value:@"rot" of:_selected] * M_PI / 180));
 			frame.size = CGSizeMake(MAX(30, frame.size.width + local.x), MAX(30, frame.size.height + local.y));
 			if (AGALocksAspect(_selected)) frame.size.width = frame.size.height = MAX(frame.size.width, frame.size.height);
-		} else if (![_selected[@"locked"] boolValue]) {
+		} else if (![self flag:@"locked" of:_selected]) {
 			frame = CGRectOffset(frame, dx, dy);
 		}
 		[self setFrame:frame of:_selected];
@@ -1033,11 +1039,38 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[self save];
 }
 
-- (void)moveElement:(NSMutableDictionary *)element toIndex:(NSUInteger)index {
-	NSUInteger from = [_elements indexOfObjectIdenticalTo:element];
-	if (from == NSNotFound || index >= _elements.count) return;
-	[_elements removeObjectAtIndex:from];
-	[_elements insertObject:element atIndex:index];
+- (void)moveRow:(NSUInteger)from toRow:(NSUInteger)to {
+	AGAMoveRow(_elements, _groups, from, to);
+	[self save];
+}
+
+#pragma mark - Groups
+
+- (BOOL)flag:(NSString *)key of:(NSDictionary *)element {
+	return AGAFlag(_groups, element, key);
+}
+
+- (void)addGroup {
+	NSSet *taken = [NSSet setWithArray:[_groups valueForKey:@"name"]];
+	NSUInteger number = 1;
+	while ([taken containsObject:[NSString stringWithFormat:@"Group %lu", (unsigned long)number]]) number++;
+	[_groups addObject:[@{@"uid": NSUUID.UUID.UUIDString, @"name": [NSString stringWithFormat:@"Group %lu", (unsigned long)number]} mutableCopy]];
+	[self save];
+}
+
+- (void)setGroup:(NSDictionary *)group of:(NSMutableDictionary *)element {
+	AGASetGroup(_elements, _groups, element, group);
+	[self save];
+}
+
+- (void)removeGroup:(NSMutableDictionary *)group withLayers:(BOOL)withLayers {
+	if (withLayers) {
+		for (NSMutableDictionary *element in AGAMembers(_elements, group)) {
+			if (element == _selected) _selected = nil;
+			[self drop:element];
+		}
+	}
+	[_groups removeObjectIdenticalTo:group];
 	[self save];
 }
 
@@ -1069,15 +1102,15 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[copy removeObjectForKey:@"locked"];
 	// the copy stays masked by the same layer, but masks nothing itself
 	[copy removeObjectForKey:@"uid"];
-	[_elements addObject:copy];
+	NSUInteger above = copy[@"group"] ? [_elements indexOfObjectIdenticalTo:_selected] + 1 : _elements.count;
+	[_elements insertObject:copy atIndex:above];
 	_selected = copy;
 	[self save];
 }
 
 - (void)moveSelected:(NSInteger)step {
-	NSUInteger index = _selected ? [_elements indexOfObjectIdenticalTo:_selected] : NSNotFound;
-	if (index == NSNotFound || (NSInteger)index + step < 0 || index + step >= _elements.count) return;
-	[_elements exchangeObjectAtIndex:index withObjectAtIndex:index + step];
+	if (!_selected) return;
+	AGAStepElement(_elements, _selected, step);
 	[self save];
 }
 

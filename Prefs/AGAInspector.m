@@ -1,4 +1,5 @@
 #import "AGAInspector.h"
+#import "AGAScriptPage.h"
 
 // half height and undimmed, so the canvas stays visible and usable
 static void AGAPresentSheet(UIViewController *parent, UIViewController *content) {
@@ -38,6 +39,11 @@ static NSString *AGAName(NSDictionary *element) {
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
+}
+
+// also runs on the way back from the script page
+- (void)viewWillAppear:(BOOL)animated {
+	[super viewWillAppear:animated];
 	__weak __typeof__(self) weakSelf = self;
 	_canvas.saved = ^{ [weakSelf rebuild]; };
 	[self rebuild];
@@ -71,7 +77,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		NSMutableArray *layers = [NSMutableArray array];
 		for (NSMutableDictionary *layer in _canvas.elements.reverseObjectEnumerator) {
 			NSString *title = AGAName(layer);
-			if ([layer[@"hidden"] boolValue]) title = [title stringByAppendingString:@" (hidden)"];
+			if ([_canvas flag:@"hidden" of:layer]) title = [title stringByAppendingString:@" (hidden)"];
 			if ([_canvas maskOf:layer]) title = [title stringByAppendingString:@" (masked)"];
 			[layers addObject:@{@"title": title, @"element": layer}];
 		}
@@ -118,6 +124,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		[groups addObject:@[@"Layer", @[AGAAction(@"Bring forward", @"up"), AGAAction(@"Send backward", @"down"), AGAAction(@"Duplicate", @"copy"), AGAAction(@"Delete", @"delete")]]];
 		[groups addObject:@[@"", @[AGAAction(@"Show all layers", @"layers")]]];
 	}
+	[groups addObject:@[@"Script", @[AGAAction(@"Edit and run script", @"script")], @"Lua. It only runs from here for now, not on the AOD."]];
 	_groups = groups;
 	[self.tableView reloadData];
 }
@@ -275,6 +282,9 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 			self->_canvas.selected[@"text"] = text;
 			[self->_canvas save];
 		}];
+	} else if ([action isEqual:@"script"]) {
+		[self.navigationController pushViewController:[[AGAScriptPage alloc] initWithCanvas:_canvas] animated:YES];
+		return;
 	} else if ([action isEqual:@"reset"]) {
 		[_canvas reset];
 	} else if ([action isEqual:@"up"]) {
@@ -321,7 +331,10 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		[tabOwner.tableView reloadData];
 	}] forControlEvents:UIControlEventValueChanged];
 	self.navigationItem.titleView = _tabs;
-	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
+	self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
+	UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addGroup)];
+	add.accessibilityLabel = @"New group";
+	self.navigationItem.rightBarButtonItem = add;
 	self.tableView.dragDelegate = self;
 	self.tableView.dragInteractionEnabled = YES;
 	self.tableView.rowHeight = 56;
@@ -344,19 +357,32 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 	_canvas.saved = nil;
 }
 
-// the front layer is listed first
-- (NSMutableDictionary *)layerAt:(NSInteger)row {
-	return _canvas.elements[_canvas.elements.count - 1 - row];
+- (void)addGroup {
+	// show where it went
+	_tabs.selectedSegmentIndex = 0;
+	[_canvas addGroup];
+	[self.tableView reloadData];
+	// empty groups are listed first, the newest on top
+	[self.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0] atScrollPosition:UITableViewScrollPositionTop animated:YES];
+}
+
+// front first, a row is either a layer or a group (no "type")
+- (NSArray<NSMutableDictionary *> *)rows {
+	return AGALayerRows(_canvas.elements, _canvas.groups);
+}
+
+- (NSMutableDictionary *)rowAt:(NSInteger)row {
+	return [self rows][row];
 }
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
 	// the View tab is empty for now
-	return _tabs.selectedSegmentIndex ? 0 : _canvas.elements.count;
+	return _tabs.selectedSegmentIndex ? 0 : [self rows].count;
 }
 
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
 	if (_tabs.selectedSegmentIndex) return nil;
-	return @"Hold and drag to reorder. Swipe left to delete, right to mask the layer below. Hold without moving for more.";
+	return @"Hold and drag to reorder, drop under a group to add to it. Swipe left to delete, right to mask the layer below. Hold without moving for more. Tap a group to fold it.";
 }
 
 - (UIButton *)toggle:(NSString *)key of:(NSMutableDictionary *)element on:(NSString *)on off:(NSString *)off x:(CGFloat)x {
@@ -376,8 +402,22 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
-	NSMutableDictionary *element = [self layerAt:path.row];
+	NSMutableDictionary *element = [self rowAt:path.row];
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+	if (!element[@"type"]) {
+		NSUInteger count = AGAMembers(_canvas.elements, element).count;
+		BOOL folded = [element[@"collapsed"] boolValue];
+		cell.textLabel.text = element[@"name"];
+		cell.detailTextLabel.text = count ? [NSString stringWithFormat:@"%lu layer%@%@", (unsigned long)count, count == 1 ? @"" : @"s", folded ? @", folded" : @""] : @"Empty, drag a layer under it";
+		cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+		cell.imageView.image = AGAMenuIcon(folded || !count ? @"folder" : @"folder-open");
+		cell.accessoryView = [self togglesFor:element];
+		return cell;
+	}
+	if (AGAGroupOf(_canvas.groups, element)) {
+		cell.indentationLevel = 1;
+		cell.indentationWidth = 24;
+	}
 	cell.textLabel.text = AGAName(element);
 	cell.imageView.image = [_canvas thumbnailOf:element side:44];
 	NSDictionary *mask = [_canvas maskOf:element];
@@ -387,17 +427,29 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
 	}
 	if (element == _canvas.selected) cell.textLabel.textColor = self.view.tintColor;
-	UIView *toggles = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 88, 44)];
-	[toggles addSubview:[self toggle:@"locked" of:element on:@"lock" off:@"lock-open" x:0]];
-	[toggles addSubview:[self toggle:@"hidden" of:element on:@"eye-off" off:@"eye" x:44]];
-	cell.accessoryView = toggles;
+	cell.accessoryView = [self togglesFor:element];
 	return cell;
+}
+
+// lock and eye, the same for a layer and a group
+- (UIView *)togglesFor:(NSMutableDictionary *)item {
+	UIView *toggles = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 88, 44)];
+	[toggles addSubview:[self toggle:@"locked" of:item on:@"lock" off:@"lock-open" x:0]];
+	[toggles addSubview:[self toggle:@"hidden" of:item on:@"eye-off" off:@"eye" x:44]];
+	return toggles;
 }
 
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
 	[table deselectRowAtIndexPath:path animated:YES];
+	NSMutableDictionary *row = [self rowAt:path.row];
+	if (!row[@"type"]) {
+		// folding is only how the list looks, it is saved along with the next edit
+		row[@"collapsed"] = @(![row[@"collapsed"] boolValue]);
+		[table reloadData];
+		return;
+	}
 	_canvas.tool = @"move";
-	_canvas.selected = [self layerAt:path.row];
+	_canvas.selected = row;
 	if (_picked) _picked();
 	[table reloadData];
 }
@@ -407,11 +459,15 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 }
 
 - (BOOL)tableView:(UITableView *)table canMoveRowAtIndexPath:(NSIndexPath *)path {
-	return YES;
+	// an empty group has no place in the stack to move
+	NSDictionary *row = [self rowAt:path.row];
+	return row[@"type"] || AGAMembers(_canvas.elements, row).count;
 }
 
 - (void)tableView:(UITableView *)table moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to {
-	[_canvas moveElement:[self layerAt:from.row] toIndex:_canvas.elements.count - 1 - to.row];
+	[_canvas moveRow:from.row toRow:to.row];
+	// the rows may have regrouped, show them once UIKit has finished the drop
+	dispatch_async(dispatch_get_main_queue(), ^{ [table reloadData]; });
 }
 
 // releases a mask or a masked layer, otherwise masks the layer below with this one
@@ -431,8 +487,9 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 
 // hold a layer for its menu
 - (UIContextMenuConfiguration *)tableView:(UITableView *)table contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)path point:(CGPoint)point {
-	NSMutableDictionary *element = [self layerAt:path.row];
-	BOOL bottom = path.row == (NSInteger)_canvas.elements.count - 1;
+	NSMutableDictionary *element = [self rowAt:path.row];
+	if (!element[@"type"]) return [self menuForGroup:element];
+	BOOL bottom = [_canvas.elements indexOfObjectIdenticalTo:element] == 0;
 	BOOL masking = [_canvas isMatte:element] || [_canvas maskOf:element];
 	return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^(NSArray<UIMenuElement *> *suggested) {
 		UIAction *(^item)(NSString *, NSString *, void (^)(void)) = ^(NSString *title, NSString *icon, void (^run)(void)) {
@@ -452,22 +509,63 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 			[self->_canvas removeSelected];
 		});
 		remove.attributes = UIMenuElementAttributesDestructive;
-		return [UIMenu menuWithChildren:@[mask,
+		NSDictionary *current = AGAGroupOf(self->_canvas.groups, element);
+		NSMutableArray *targets = [NSMutableArray array];
+		for (NSDictionary *group in self->_canvas.groups) {
+			if (group != current) [targets addObject:item(group[@"name"], @"folder", ^{ [self->_canvas setGroup:group of:element]; })];
+		}
+		if (current) [targets addObject:item(@"Remove from group", @"folder-open", ^{ [self->_canvas setGroup:nil of:element]; })];
+		UIMenu *move = [UIMenu menuWithTitle:@"Move to group" image:AGAMenuIcon(@"folder") identifier:nil options:0 children:targets];
+		NSArray *first = targets.count ? @[mask, move] : @[mask];
+		return [UIMenu menuWithChildren:[first arrayByAddingObjectsFromArray:@[
 			item(@"Duplicate", @"square-plus", ^{
 				self->_canvas.selected = element;
 				[self->_canvas duplicateSelected];
 			}),
 			item([element[@"hidden"] boolValue] ? @"Show" : @"Hide", @"eye", ^{ flip(@"hidden"); }),
 			item([element[@"locked"] boolValue] ? @"Unlock" : @"Lock", @"lock", ^{ flip(@"locked"); }),
+			remove]]];
+	}];
+}
+
+- (void)renameGroup:(NSMutableDictionary *)group {
+	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Rename group" message:nil preferredStyle:UIAlertControllerStyleAlert];
+	[alert addTextFieldWithConfigurationHandler:^(UITextField *field) { field.text = group[@"name"]; }];
+	__weak UIAlertController *weakAlert = alert;
+	[alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	[alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+		NSString *name = weakAlert.textFields.firstObject.text;
+		if (!name.length) return;
+		group[@"name"] = name;
+		[self->_canvas save];
+		[self.tableView reloadData];
+	}]];
+	[self presentViewController:alert animated:YES completion:nil];
+}
+
+- (UIContextMenuConfiguration *)menuForGroup:(NSMutableDictionary *)group {
+	return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^(NSArray<UIMenuElement *> *suggested) {
+		UIAction *(^item)(NSString *, NSString *, void (^)(void)) = ^(NSString *title, NSString *icon, void (^run)(void)) {
+			return [UIAction actionWithTitle:title image:AGAMenuIcon(icon) identifier:nil handler:^(UIAction *action) {
+				run();
+				[self.tableView reloadData];
+			}];
+		};
+		UIAction *remove = item(@"Delete group and layers", @"trash-2", ^{ [self->_canvas removeGroup:group withLayers:YES]; });
+		remove.attributes = UIMenuElementAttributesDestructive;
+		return [UIMenu menuWithChildren:@[
+			item(@"Rename", @"type", ^{ [self renameGroup:group]; }),
+			item(@"Ungroup", @"folder-open", ^{ [self->_canvas removeGroup:group withLayers:NO]; }),
 			remove]];
 	}];
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)table leadingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)path {
-	NSMutableDictionary *element = [self layerAt:path.row];
+	NSMutableDictionary *element = [self rowAt:path.row];
+	if (!element[@"type"]) return [UISwipeActionsConfiguration configurationWithActions:@[]];
 	BOOL masking = [_canvas isMatte:element] || [_canvas maskOf:element];
 	// the bottom layer has nothing under it to mask
-	if (!masking && path.row == (NSInteger)_canvas.elements.count - 1) return [UISwipeActionsConfiguration configurationWithActions:@[]];
+	if (!masking && [_canvas.elements indexOfObjectIdenticalTo:element] == 0) return [UISwipeActionsConfiguration configurationWithActions:@[]];
 	UIContextualAction *mask = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:masking ? @"Unmask" : @"Mask" handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
 		done(YES);
 		[self toggleMask:element];
@@ -477,7 +575,15 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)table trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)path {
-	NSMutableDictionary *element = [self layerAt:path.row];
+	NSMutableDictionary *element = [self rowAt:path.row];
+	if (!element[@"type"]) {
+		UIContextualAction *ungroup = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Ungroup" handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
+			done(YES);
+			[self->_canvas removeGroup:element withLayers:NO];
+			[self.tableView reloadData];
+		}];
+		return [UISwipeActionsConfiguration configurationWithActions:@[ungroup]];
+	}
 	UIContextualAction *remove = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Delete" handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
 		self->_canvas.selected = element;
 		done(YES);
