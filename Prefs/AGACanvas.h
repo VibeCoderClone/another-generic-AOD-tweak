@@ -48,6 +48,10 @@ static inline BOOL AGALocksAspect(NSDictionary *element) {
 - (void)removeSelected;
 - (void)duplicateSelected;
 - (void)moveSelected:(NSInteger)step;
+// YES when the layer is an invisible mask for another one
+- (BOOL)isMatte:(NSDictionary *)element;
+// makes mask the invisible mask of element, or releases element when mask is nil
+- (void)maskLayer:(NSMutableDictionary *)element with:(NSMutableDictionary *)mask;
 // index counts from the back of the canvas
 - (void)moveElement:(NSMutableDictionary *)element toIndex:(NSUInteger)index;
 

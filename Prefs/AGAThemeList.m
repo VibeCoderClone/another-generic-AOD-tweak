@@ -60,11 +60,11 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 		for (NSString *key in @[@"x", @"y", @"w", @"h"]) {
 			if (!AGASaneNumber(element[key], 10000)) return @"An element has no position.";
 		}
-		for (NSString *key in @[@"alpha", @"rot", @"radius", @"line", @"font", @"zoom", @"panX", @"panY", @"speed", @"hidden", @"locked", @"vector", @"closed", @"clip", @"matte", @"volume"]) {
+		for (NSString *key in @[@"alpha", @"rot", @"radius", @"line", @"font", @"zoom", @"panX", @"panY", @"speed", @"hidden", @"locked", @"vector", @"closed", @"clip", @"matte", @"stencil", @"volume"]) {
 			if (element[key] && !AGASaneNumber(element[key], 10000)) return @"An element has a bad setting.";
 		}
 		if (element[@"color"] && !AGASaneNumber(element[@"color"], 0xffffff)) return @"An element has a bad color.";
-		for (NSString *key in @[@"shape", @"media", @"kind"]) {
+		for (NSString *key in @[@"shape", @"media", @"kind", @"uid", @"maskID"]) {
 			if (element[key] && ![element[key] isKindOfClass:NSString.class]) return @"An element is damaged.";
 		}
 		NSString *field = fields[element[@"type"]];

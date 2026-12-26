@@ -160,6 +160,11 @@ static UIImage *AGAGif(NSString *path) {
 	// the unfinished vector path, anchors in canvas points
 	NSMutableArray<NSMutableArray *> *_path;
 	BOOL _placing, _closed;
+	// point editing: the chosen anchor, and which part is dragged (0 anchor, 1 or -1 a handle)
+	NSInteger _anchor, _part;
+	BOOL _editing;
+	NSArray *_before;
+	CGRect _box;
 }
 
 static BOOL AGAIsLabel(NSDictionary *element) {
@@ -188,6 +193,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		_elements = [NSMutableArray array];
 		for (NSDictionary *element in saved[@"elements"]) [_elements addObject:[element mutableCopy]];
 		[self addDefaults];
+		[self linkMasks];
+		_anchor = -1;
 		AGALog(@"canvas: frame=%@ elements=%lu", NSStringFromCGRect(frame), (unsigned long)_elements.count);
 		[self addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)]];
 	}
@@ -259,6 +266,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (void)save {
+	[self linkMasks];
 	_theme[@"elements"] = _elements;
 	NSMutableDictionary *copy = [_theme mutableCopy];
 	copy[@"elements"] = [[NSArray alloc] initWithArray:_elements copyItems:YES];
@@ -451,31 +459,66 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[mask setNeedsDisplay];
 }
 
-// the nearest unmasked layer below. The bottom layer can't be masked
+// "maskID" names the masking layer's "uid", so the pair survives reordering
 - (NSDictionary *)maskOf:(NSDictionary *)element {
-	NSUInteger index = [_elements indexOfObjectIdenticalTo:(NSMutableDictionary *)element];
-	if (index == NSNotFound) return nil;
-	// "matte": masked by the layer directly above
-	if ([element[@"matte"] boolValue] && index + 1 < _elements.count) return _elements[index + 1];
-	if (![element[@"clip"] boolValue]) return nil;
-	while (index--) {
-		if (!index || ![_elements[index][@"clip"] boolValue]) return _elements[index];
+	if (!element[@"maskID"]) return nil;
+	for (NSDictionary *other in _elements) {
+		if (other != element && [other[@"uid"] isEqual:element[@"maskID"]]) return other;
 	}
 	return nil;
 }
 
 - (BOOL)isMatte:(NSDictionary *)element {
-	NSUInteger index = [_elements indexOfObjectIdenticalTo:(NSMutableDictionary *)element];
-	return index != NSNotFound && index > 0 && [_elements[index - 1][@"matte"] boolValue];
+	if (!element[@"uid"]) return NO;
+	for (NSDictionary *other in _elements) {
+		if ([other[@"stencil"] boolValue] && [other[@"maskID"] isEqual:element[@"uid"]]) return YES;
+	}
+	return NO;
+}
+
+- (void)link:(NSMutableDictionary *)element to:(NSMutableDictionary *)mask stencil:(BOOL)stencil {
+	if (!mask[@"uid"]) mask[@"uid"] = NSUUID.UUID.UUIDString;
+	element[@"maskID"] = mask[@"uid"];
+	if (stencil) element[@"stencil"] = @YES;
+	else [element removeObjectForKey:@"stencil"];
+}
+
+- (void)maskLayer:(NSMutableDictionary *)element with:(NSMutableDictionary *)mask {
+	[element removeObjectForKey:@"maskID"];
+	[element removeObjectForKey:@"stencil"];
+	if (mask) {
+		// no loops: the new mask can't itself be masked
+		[mask removeObjectForKey:@"maskID"];
+		[mask removeObjectForKey:@"stencil"];
+		[self link:element to:mask stencil:YES];
+	}
+	[self save];
+}
+
+// turns the order-based "clip" and "matte" flags into links
+- (void)linkMasks {
+	for (NSUInteger i = 0; i < _elements.count; i++) {
+		NSMutableDictionary *element = _elements[i];
+		if ([element[@"matte"] boolValue] && i + 1 < _elements.count) {
+			[self link:element to:_elements[i + 1] stencil:YES];
+		} else if ([element[@"clip"] boolValue] && i) {
+			// the nearest layer below that isn't clipped itself (already linked ones carry a maskID)
+			NSUInteger base = i - 1;
+			while (base && _elements[base][@"maskID"] && ![_elements[base][@"stencil"] boolValue]) base--;
+			[self link:element to:_elements[base] stencil:NO];
+		}
+		[element removeObjectForKey:@"matte"];
+		[element removeObjectForKey:@"clip"];
+	}
 }
 
 // layers masked by a deleted one are released, so they don't jump to whatever is further down
 - (void)drop:(NSMutableDictionary *)element {
 	NSUInteger index = [_elements indexOfObjectIdenticalTo:element];
 	if (index == NSNotFound) return;
-	if ([self isMatte:element]) [_elements[index - 1] removeObjectForKey:@"matte"];
-	if (![self maskOf:element]) {
-		for (NSUInteger i = index + 1; i < _elements.count && [_elements[i][@"clip"] boolValue]; i++) [_elements[i] removeObjectForKey:@"clip"];
+	// release whatever this layer was masking
+	for (NSMutableDictionary *other in _elements) {
+		if (element[@"uid"] && [other[@"maskID"] isEqual:element[@"uid"]]) [other removeObjectsForKeys:@[@"maskID", @"stencil"]];
 	}
 	[_elements removeObjectAtIndex:index];
 }
@@ -491,9 +534,9 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
 		CGRect all = CGRectMake(0, 0, side, side);
 		[[UIBezierPath bezierPathWithRoundedRect:all cornerRadius:6] addClip];
-		[UIColor.whiteColor setFill];
+		[AGAColor(0x1c1c1e) setFill];
 		UIRectFill(all);
-		[AGAColor(0x8e8e93) setFill];
+		[AGAColor(0x3a3a3c) setFill];
 		CGFloat square = side / 8;
 		for (int row = 0; row < 8; row++) {
 			for (int column = row % 2; column < 8; column += 2) UIRectFill(CGRectMake(column * square, row * square, square, square));
@@ -504,6 +547,27 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		CGContextRotateCTM(graphics, turn);
 		CGContextTranslateCTM(graphics, -bounds.size.width / 2, -bounds.size.height / 2);
 		CGContextClipToRect(graphics, bounds);
+		NSDictionary *mask = [self maskOf:element];
+		AGAElementView *shown = [_views objectForKey:element];
+		if (mask && shown.maskView) {
+			// same outline the canvas cuts with, moved into this layer's space
+			UIView *cut = shown.maskView;
+			CGRect box = CGRectMake(-cut.bounds.size.width / 2, -cut.bounds.size.height / 2, cut.bounds.size.width, cut.bounds.size.height);
+			UIImage *stencil = [[[UIGraphicsImageRenderer alloc] initWithSize:box.size] imageWithActions:^(UIGraphicsImageRendererContext *ignored) {
+				CGRect local = (CGRect){CGPointZero, box.size};
+				if (mask[@"media"]) UIRectFill(local);
+				else [self drawElement:mask in:local];
+			}];
+			// clip in the mask's own space, then return to the layer's
+			CGAffineTransform place = CGAffineTransformConcat(cut.transform, CGAffineTransformMakeTranslation(cut.center.x, cut.center.y));
+			CGContextConcatCTM(graphics, place);
+			CGContextTranslateCTM(graphics, 0, box.origin.y * 2 + box.size.height);
+			CGContextScaleCTM(graphics, 1, -1);
+			CGContextClipToMask(graphics, box, stencil.CGImage);
+			CGContextScaleCTM(graphics, 1, -1);
+			CGContextTranslateCTM(graphics, 0, -(box.origin.y * 2 + box.size.height));
+			CGContextConcatCTM(graphics, CGAffineTransformInvert(place));
+		}
 		CGContextSetAlpha(graphics, [self value:@"alpha" of:element] / 100);
 		CGContextBeginTransparencyLayer(graphics, NULL);
 		if ([element[@"type"] isEqual:@"picture"]) {
@@ -560,6 +624,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[outline stroke];
 	// a locked layer shows its outline only
 	if ([_selected[@"locked"] boolValue]) return;
+	[self drawPoints];
 	CGPoint corner = [self deletePoint];
 	[AGAColor(0x2c2c2e) setFill];
 	UIBezierPath *circle = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(corner.x - 14, corner.y - 14, 28, 28)];
@@ -588,20 +653,136 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[handle stroke];
 }
 
+#pragma mark - Vector points
+
+- (BOOL)canEditPoints {
+	return [_selected[@"vector"] boolValue] && ![_selected[@"locked"] boolValue] && ![_selected[@"hidden"] boolValue]
+		&& ([_tool isEqualToString:@"move"] || ([_tool isEqualToString:@"pen"] && [_pen isEqualToString:@"vector"]));
+}
+
+- (NSMutableArray *)mutableAnchors:(NSArray *)anchors {
+	NSMutableArray *copy = [NSMutableArray array];
+	for (NSArray *a in anchors) [copy addObject:[a mutableCopy]];
+	return copy;
+}
+
+// the anchors being edited, all as [x, y, handle x, handle y] in canvas points
+- (NSArray *)anchors {
+	if (_path.count) return _path;
+	if (![self canEditPoints]) return @[];
+	CGRect frame = [self frameOf:_selected];
+	CGPoint middle = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+	CGAffineTransform turn = CGAffineTransformMakeRotation([self value:@"rot" of:_selected] * M_PI / 180);
+	NSMutableArray *anchors = [NSMutableArray array];
+	for (NSArray *a in _selected[@"points"]) {
+		CGPoint p = CGPointMake(frame.origin.x + [a[0] doubleValue] * frame.size.width - middle.x, frame.origin.y + [a[1] doubleValue] * frame.size.height - middle.y);
+		p = CGPointApplyAffineTransform(p, turn);
+		CGPoint h = CGPointApplyAffineTransform(CGPointMake([a[2] doubleValue] * frame.size.width, [a[3] doubleValue] * frame.size.height), turn);
+		[anchors addObject:@[@(p.x + middle.x), @(p.y + middle.y), @(h.x), @(h.y)]];
+	}
+	return anchors;
+}
+
+- (BOOL)hitPoint:(CGPoint)point anchor:(NSInteger *)index part:(NSInteger *)part {
+	NSArray *anchors = [self anchors];
+	// the chosen anchor's handles come first
+	if (_anchor >= 0 && _anchor < (NSInteger)anchors.count) {
+		NSArray *a = anchors[_anchor];
+		for (int side = 1; side >= -1; side -= 2) {
+			CGFloat x = [a[2] doubleValue] * side, y = [a[3] doubleValue] * side;
+			if (hypot(x, y) > 14 && hypot(point.x - [a[0] doubleValue] - x, point.y - [a[1] doubleValue] - y) < 18) {
+				*index = _anchor;
+				*part = side;
+				return YES;
+			}
+		}
+	}
+	for (NSUInteger i = 0; i < anchors.count; i++) {
+		if (hypot(point.x - [anchors[i][0] doubleValue], point.y - [anchors[i][1] doubleValue]) >= 18) continue;
+		*index = i;
+		*part = 0;
+		return YES;
+	}
+	return NO;
+}
+
+- (void)movePoint:(CGPoint)move {
+	NSMutableArray *a = [_before[_anchor] mutableCopy];
+	if (_part) {
+		a[2] = @([a[2] doubleValue] + _part * move.x);
+		a[3] = @([a[3] doubleValue] + _part * move.y);
+	} else {
+		a[0] = @([a[0] doubleValue] + move.x);
+		a[1] = @([a[1] doubleValue] + move.y);
+	}
+	if (_path.count) {
+		_path[_anchor] = a;
+		return;
+	}
+	// back into fractions of the frame the drag started with
+	CGPoint middle = CGPointMake(CGRectGetMidX(_box), CGRectGetMidY(_box));
+	CGAffineTransform back = CGAffineTransformMakeRotation(-[self value:@"rot" of:_selected] * M_PI / 180);
+	CGPoint p = CGPointApplyAffineTransform(CGPointMake([a[0] doubleValue] - middle.x, [a[1] doubleValue] - middle.y), back);
+	CGPoint h = CGPointApplyAffineTransform(CGPointMake([a[2] doubleValue], [a[3] doubleValue]), back);
+	NSMutableArray *points = [_selected[@"points"] mutableCopy];
+	points[_anchor] = @[@((p.x + middle.x - _box.origin.x) / _box.size.width), @((p.y + middle.y - _box.origin.y) / _box.size.height),
+		@(h.x / _box.size.width), @(h.y / _box.size.height)];
+	[self setFrame:_box of:_selected];
+	_selected[@"points"] = points;
+}
+
+// grows or shrinks the frame around the edited points, without moving them on screen
+- (void)fitPath {
+	CGRect frame = [self frameOf:_selected], box = CGRectNull;
+	for (NSArray *a in _selected[@"points"]) {
+		for (int side = -1; side <= 1; side++) {
+			CGPoint p = CGPointMake([a[0] doubleValue] + side * [a[2] doubleValue], [a[1] doubleValue] + side * [a[3] doubleValue]);
+			box = CGRectUnion(box, (CGRect){p, CGSizeZero});
+		}
+	}
+	box.size = CGSizeMake(MAX(box.size.width, 1 / MAX(frame.size.width, 1)), MAX(box.size.height, 1 / MAX(frame.size.height, 1)));
+	NSMutableArray *points = [NSMutableArray array];
+	for (NSArray *a in _selected[@"points"]) {
+		[points addObject:@[@(([a[0] doubleValue] - box.origin.x) / box.size.width), @(([a[1] doubleValue] - box.origin.y) / box.size.height),
+			@([a[2] doubleValue] / box.size.width), @([a[3] doubleValue] / box.size.height)]];
+	}
+	CGSize size = CGSizeMake(box.size.width * frame.size.width, box.size.height * frame.size.height);
+	// the centre moves along the layer's rotated axes
+	CGPoint shift = CGPointApplyAffineTransform(CGPointMake((CGRectGetMidX(box) - 0.5) * frame.size.width, (CGRectGetMidY(box) - 0.5) * frame.size.height),
+		CGAffineTransformMakeRotation([self value:@"rot" of:_selected] * M_PI / 180));
+	[self setFrame:CGRectMake(CGRectGetMidX(frame) + shift.x - size.width / 2, CGRectGetMidY(frame) + shift.y - size.height / 2, size.width, size.height) of:_selected];
+	_selected[@"points"] = points;
+}
+
+// dots on every anchor, handles on the chosen one (all of them while still drawing)
+- (void)drawPoints {
+	NSArray *anchors = [self anchors];
+	for (NSUInteger i = 0; i < anchors.count; i++) {
+		NSArray *a = anchors[i];
+		CGPoint p = CGPointMake([a[0] doubleValue], [a[1] doubleValue]);
+		CGFloat x = [a[2] doubleValue], y = [a[3] doubleValue];
+		BOOL chosen = (NSInteger)i == _anchor;
+		if (chosen || _path.count) {
+			UIBezierPath *handle = [UIBezierPath bezierPath];
+			[handle moveToPoint:CGPointMake(p.x - x, p.y - y)];
+			[handle addLineToPoint:CGPointMake(p.x + x, p.y + y)];
+			[self stylePen:handle width:1 color:AGAColor(AGA_BLUE)];
+			[AGAColor(AGA_BLUE) setFill];
+			if (chosen && hypot(x, y) > 14) {
+				for (int side = -1; side <= 1; side += 2) [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(p.x + side * x - 4, p.y + side * y - 4, 8, 8)] fill];
+			}
+		}
+		[(chosen ? AGAColor(AGA_BLUE) : AGAColor(AGA_TEXT)) setFill];
+		CGFloat r = chosen ? 7 : 5;
+		[[UIBezierPath bezierPathWithOvalInRect:CGRectMake(p.x - r, p.y - r, r * 2, r * 2)] fill];
+	}
+}
+
 // the unfinished vector path, with its anchors and handles
 - (void)drawPath {
 	if (!_path.count) return;
 	[self stylePen:AGAVectorPath(_path, CGRectMake(0, 0, 1, 1), NO) width:5 color:AGAColor(AGA_GREEN)];
-	for (NSArray *a in _path) {
-		CGPoint p = CGPointMake([a[0] doubleValue], [a[1] doubleValue]);
-		CGFloat x = [a[2] doubleValue], y = [a[3] doubleValue];
-		UIBezierPath *handle = [UIBezierPath bezierPath];
-		[handle moveToPoint:CGPointMake(p.x - x, p.y - y)];
-		[handle addLineToPoint:CGPointMake(p.x + x, p.y + y)];
-		[self stylePen:handle width:1 color:AGAColor(AGA_BLUE)];
-		[AGAColor(AGA_TEXT) setFill];
-		[[UIBezierPath bezierPathWithOvalInRect:CGRectMake(p.x - 5, p.y - 5, 10, 10)] fill];
-	}
+	[self drawPoints];
 }
 
 - (void)finishPath {
@@ -609,6 +790,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	NSArray *anchors = [_path copy];
 	BOOL closed = _closed;
 	[_path removeAllObjects];
+	_anchor = -1;
 	_closed = _placing = NO;
 	if (self.pathChanged) self.pathChanged(0);
 	[self setNeedsDisplay];
@@ -665,6 +847,19 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[self layoutIfNeeded];
 	_start = [touches.anyObject locationInView:self];
 	_dragging = NO;
+	_editing = NO;
+	NSInteger index, part;
+	if ([self hitPoint:_start anchor:&index part:&part]) {
+		_editing = YES;
+		_deleted = NO;
+		_anchor = index;
+		_part = part;
+		_box = _path.count ? CGRectZero : [self frameOf:_selected];
+		_before = [[NSArray alloc] initWithArray:[self anchors] copyItems:YES];
+		[self setNeedsDisplay];
+		return;
+	}
+	_anchor = -1;
 	BOOL locked = [_selected[@"locked"] boolValue];
 	CGPoint corner = _selected ? [self deletePoint] : CGPointZero;
 	_deleted = _selected && !locked && hypot(_start.x - corner.x, _start.y - corner.y) < 22;
@@ -682,13 +877,6 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		_original = selected;
 	} else if ([_tool isEqualToString:@"pen"] && [_pen isEqualToString:@"vector"]) {
 		_selected = nil;
-		NSArray *first = _path.firstObject;
-		if (_path.count > 1 && hypot(_start.x - [first[0] doubleValue], _start.y - [first[1] doubleValue]) < 22) {
-			// tapping the first anchor closes the path, the rest of this touch does nothing
-			_closed = _deleted = YES;
-			[self finishPath];
-			return;
-		}
 		_placing = YES;
 		[_path addObject:[@[@(_start.x), @(_start.y), @0, @0] mutableCopy]];
 		if (self.pathChanged) self.pathChanged(_path.count);
@@ -708,7 +896,9 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	CGFloat dx = point.x - _start.x, dy = point.y - _start.y;
 	if (!_dragging && hypot(dx, dy) < 6 && !_stroke) return;
 	_dragging = YES;
-	if (_placing) {
+	if (_editing) {
+		[self movePoint:CGPointMake(dx, dy)];
+	} else if (_placing) {
 		_path.lastObject[2] = @(dx);
 		_path.lastObject[3] = @(dy);
 	} else if (_stroke) {
@@ -731,7 +921,19 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
 	if (_deleted) return;
 	CGPoint point = [touches.anyObject locationInView:self];
-	if (_placing) {
+	if (_editing) {
+		_editing = NO;
+		// a tap on the first anchor of an unfinished path still closes it
+		if (!_dragging && _path.count > 1 && _anchor == 0 && !_part) {
+			_closed = YES;
+			_anchor = -1;
+			[self finishPath];
+		} else if (_dragging && !_path.count) {
+			[self fitPath];
+			[self save];
+		}
+		[self setNeedsDisplay];
+	} else if (_placing) {
 		_placing = NO;
 		[self setNeedsDisplay];
 	} else if (_resizing) {
@@ -772,7 +974,14 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
 	// a pinch took over, so undo the half-done drag
-	if (_dragging && _selected && !_stroke) [self setFrame:_original of:_selected];
+	if (_editing) {
+		if (_path.count) _path = [self mutableAnchors:_before];
+		else {
+			_selected[@"points"] = _before;
+			[self setFrame:_box of:_selected];
+		}
+		_editing = NO;
+	} else if (_dragging && _selected && !_stroke) [self setFrame:_original of:_selected];
 	_dragging = NO;
 	_stroke = nil;
 	if (_placing) {
@@ -786,6 +995,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 // Hold a shape to change it, hold anything else with the Move tool to delete it
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
 	if (![gesture isKindOfClass:UILongPressGestureRecognizer.class]) return YES;
+	NSInteger index, part;
+	if ([self hitPoint:[gesture locationInView:self] anchor:&index part:&part]) return NO;
 	NSDictionary *element = [self elementAt:[gesture locationInView:self]];
 	if (!element) return NO;
 	return [_tool isEqualToString:@"move"] || ([_tool isEqualToString:@"shape"] && [element[@"type"] isEqual:@"shape"]);
@@ -838,6 +1049,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (void)setSelected:(NSMutableDictionary *)selected {
+	if (selected != _selected) _anchor = -1;
 	_selected = selected;
 	[self setNeedsDisplay];
 }
@@ -855,10 +1067,9 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	copy[@"x"] = @([copy[@"x"] doubleValue] + 16);
 	copy[@"y"] = @([copy[@"y"] doubleValue] + 16);
 	[copy removeObjectForKey:@"locked"];
-	[copy removeObjectForKey:@"matte"];
+	// the copy stays masked by the same layer, but masks nothing itself
+	[copy removeObjectForKey:@"uid"];
 	[_elements addObject:copy];
-	// the copy lands on top, keep it masked only if the mask is still the same layer
-	if ([self maskOf:copy] != [self maskOf:_selected]) [copy removeObjectForKey:@"clip"];
 	_selected = copy;
 	[self save];
 }
