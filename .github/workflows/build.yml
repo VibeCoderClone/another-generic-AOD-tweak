@@ -10,15 +10,22 @@ on:
 permissions:
   contents: write
 
+# a new push cancels the runs still going for the same branch
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-latest
     env:
       THEOS: ${{ github.workspace }}/theos
     steps:
       - uses: actions/checkout@v4
         with:
           path: project
+          # the version is worked out from the commit history
+          fetch-depth: 0
 
       - name: Install dependencies
         run: brew install ldid make
@@ -34,6 +41,14 @@ jobs:
           mkdir -p "$THEOS/sdks"
           cp -R sdks/iPhoneOS16.5.sdk "$THEOS/sdks/"
 
+      - name: Set version from commits
+        working-directory: project
+        run: |
+          VERSION=$(bash scripts/version.sh)
+          echo "Building version $VERSION"
+          sed -i '' "s/^Version: .*/Version: $VERSION/" control
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" Prefs/Resources/Info.plist
+
       - name: Build package
         working-directory: project
         run: |
@@ -45,6 +60,8 @@ jobs:
           name: rootless-deb
           path: project/packages/*.deb
           if-no-files-found: error
+          # a rerun would otherwise clash with the upload of an earlier attempt
+          overwrite: true
 
       - name: Attach package to release
         if: github.event_name == 'release'

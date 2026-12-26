@@ -1,0 +1,33 @@
+name: Retry failed build
+
+on:
+  workflow_run:
+    workflows: [Build rootless]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    # attempt 1 is the original run, so this allows 5 retries.
+    # Cancelled runs are left alone, as a newer push is what cancels them
+    if: >-
+      contains(fromJSON('["failure", "timed_out"]'), github.event.workflow_run.conclusion)
+      && github.event.workflow_run.run_attempt <= 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run the build again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          # rerunning an outdated run would cancel the newer one
+          newest=$(gh run list --workflow build.yml --branch "$BRANCH" --limit 1 --json databaseId --jq '.[0].databaseId')
+          if [ "$newest" != "$RUN_ID" ]; then
+            echo "Not retrying, the newest run on $BRANCH is $newest"
+            exit 0
+          fi
+          gh run rerun "$RUN_ID"
