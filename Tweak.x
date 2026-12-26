@@ -171,6 +171,17 @@ static void agaSetCap(float cap) {
 
 static void agaTapped(NSString *reason);
 
+// one element's script and where it has got to
+@interface AGAElementScript : NSObject
+@property (nonatomic, copy) NSDictionary *item, *triggers;
+@property (nonatomic, copy) NSString *shown;
+@property (nonatomic, strong) NSTimer *after, *loop;
+@property (nonatomic) NSUInteger runs;
+@property (nonatomic) BOOL tapQueued;
+@end
+@implementation AGAElementScript
+@end
+
 @interface AGAAODController : UIViewController
 - (void)setCovered:(BOOL)covered;
 @end
@@ -178,12 +189,10 @@ static void agaTapped(NSString *reason);
 	AGACanvas *_canvas;
 	CGFloat _scale;
 	NSTimer *_timer;
-	// the applied theme's script and its triggers
-	NSDictionary *_script, *_triggers;
+	// the applied theme's element scripts that have triggers, back to front
+	NSMutableArray<AGAElementScript *> *_scripts;
 	UILabel *_shown;
-	NSTimer *_after, *_loop;
-	NSUInteger _runs;
-	BOOL _stopped, _tapQueued;
+	BOOL _stopped;
 }
 - (BOOL)_canShowWhileLocked {
 	return YES;
@@ -209,13 +218,15 @@ static void agaTapped(NSString *reason);
 	_canvas.userInteractionEnabled = NO;
 	_canvas.sound = YES;
 	[self.view addSubview:_canvas];
-	[self loadScript:theme];
+	[self loadScripts];
 	[self shift];
 	// tap to get back to the lock screen
 	UITapGestureRecognizer *leave = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)];
 	[self.view addGestureRecognizer:leave];
-	if ([_triggers[@"tap"] boolValue]) {
-		// one tap runs the script, so leaving takes two
+	BOOL tappable = NO;
+	for (AGAElementScript *script in _scripts) tappable |= [script.triggers[@"tap"] boolValue];
+	if (tappable) {
+		// one tap runs the scripts, so leaving takes two
 		leave.numberOfTapsRequired = 2;
 		UITapGestureRecognizer *run = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(scriptTapped)];
 		[run requireGestureRecognizerToFail:leave];
@@ -229,34 +240,51 @@ static void agaTapped(NSString *reason);
 		[weakSelf tick];
 	}];
 	[NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
-	[self startScript];
+	[self startScripts];
 }
 
 #pragma mark Scripts
 
-// leaves _script nil unless triggers are set, allowed and Scripting is on
-- (void)loadScript:(NSDictionary *)theme {
-	if (!AGAScriptHasTriggers(theme) || ![theme[@"script"] length] || ![agaPref(@"scripting") boolValue]) return;
+// keeps the scripts that have triggers and are allowed, while Scripting is on
+- (void)loadScripts {
+	_scripts = [NSMutableArray array];
+	if (![agaPref(@"scripting") boolValue]) return;
 	NSString *name = @"";
 	for (NSDictionary *item in agaPref(@"themes")) {
 		if ([item[@"id"] isEqual:agaPref(@"activeTheme")]) name = item[@"name"];
 	}
+	AGAPermission needed = AGAPermissionRun | AGAPermissionAuto;
+	BOOL refused = NO;
+	for (NSDictionary *element in _canvas.elements) {
+		// a hidden element's script stays off too
+		if ([_canvas flag:@"hidden" of:element] || !AGAScriptHasTriggers(element) || ![element[@"script"] length]) continue;
+		NSDictionary *item = @{@"name": name, @"data": @{@"script": element[@"script"]}};
+		if ((AGAScriptPermissions(item) & needed) != needed) {
+			refused = YES;
+			AGALog(@"script triggers skipped for a %@ element, no permission for this version", element[@"type"]);
+			continue;
+		}
+		AGAElementScript *script = [AGAElementScript new];
+		script.item = item;
+		script.triggers = element[@"triggers"];
+		[_scripts addObject:script];
+	}
+	if (!_scripts.count && !refused) return;
 	CGSize screen = self.view.bounds.size;
-	_shown = [[UILabel alloc] initWithFrame:CGRectMake(20, screen.height - 140, screen.width - 40, 90)];
-	_shown.numberOfLines = 4;
+	// one label for all of them, one below the other
+	_shown = [[UILabel alloc] initWithFrame:CGRectMake(20, screen.height - 220, screen.width - 40, 170)];
+	_shown.numberOfLines = 8;
 	_shown.textAlignment = NSTextAlignmentCenter;
 	_shown.font = [UIFont systemFontOfSize:15];
 	_shown.textColor = AGAColor(AGA_CLOCK);
-	[self.view addSubview:_shown];
-	NSDictionary *item = @{@"name": name, @"data": theme};
-	AGAPermission needed = AGAPermissionRun | AGAPermissionAuto;
-	if ((AGAScriptPermissions(item) & needed) != needed) {
-		_shown.text = @"Script not allowed yet: open it in the editor and press Run";
-		AGALog(@"script triggers skipped, no permission for this version");
-		return;
+	if (refused) {
+		// an entry with no triggers, so other scripts' output doesn't replace this
+		AGAElementScript *notice = [AGAElementScript new];
+		notice.shown = @"A script is not allowed yet: open its element and press Run";
+		[_scripts insertObject:notice atIndex:0];
+		_shown.text = notice.shown;
 	}
-	_script = item;
-	_triggers = theme[@"triggers"];
+	[self.view addSubview:_shown];
 }
 
 - (NSTimer *)timer:(NSTimeInterval)seconds run:(void (^)(void))block {
@@ -267,45 +295,50 @@ static void agaTapped(NSString *reason);
 	return timer;
 }
 
-- (void)startScript {
-	if (!_script) return;
-	if ([_triggers[@"once"] boolValue]) [self fire:@"once" done:nil];
-	double after = [_triggers[@"after"] doubleValue];
-	if (after > 0) [self scheduleAfter:after];
-	[self scheduleLoop:0];
+- (void)startScripts {
+	for (AGAElementScript *script in _scripts) {
+		if ([script.triggers[@"once"] boolValue]) [self fire:script trigger:@"once" done:nil];
+		double after = [script.triggers[@"after"] doubleValue];
+		if (after > 0) [self scheduleAfter:script in:after];
+		[self scheduleLoop:script took:0];
+	}
 }
 
-- (void)scheduleAfter:(NSTimeInterval)seconds {
+- (void)scheduleAfter:(AGAElementScript *)script in:(NSTimeInterval)seconds {
 	__weak __typeof__(self) weakSelf = self;
-	_after = [self timer:seconds run:^{
+	__weak AGAElementScript *weakScript = script;
+	script.after = [self timer:seconds run:^{
 		// in a pocket, look again shortly
-		if (agaCovered) [weakSelf scheduleAfter:5];
-		else [weakSelf fire:@"after" done:nil];
+		if (agaCovered) [weakSelf scheduleAfter:weakScript in:5];
+		else [weakSelf fire:weakScript trigger:@"after" done:nil];
 	}];
 }
 
-// the next round is only set up once the last has finished, and waits at least 20
-// times as long as that took, so a script uses no more than 5% of one core
-- (void)scheduleLoop:(NSTimeInterval)took {
-	double every = [_triggers[@"loop"] doubleValue];
+// the next round is only set up once the last has finished, and waits long enough
+// that all the looping scripts together use no more than 5% of one core
+- (void)scheduleLoop:(AGAElementScript *)script took:(NSTimeInterval)took {
+	double every = [script.triggers[@"loop"] doubleValue];
 	if (_stopped || every <= 0) return;
+	NSUInteger loops = 0;
+	for (AGAElementScript *other in _scripts) loops += [other.triggers[@"loop"] doubleValue] > 0;
 	__weak __typeof__(self) weakSelf = self;
-	_loop = [self timer:MAX(MAX(1, every), took * 20) run:^{
+	__weak AGAElementScript *weakScript = script;
+	script.loop = [self timer:MAX(MAX(1, every), took * 20 * loops) run:^{
 		__typeof__(self) strongSelf = weakSelf;
 		if (!strongSelf) return;
 		// nothing to see in a pocket
-		if (agaCovered) [strongSelf scheduleLoop:0];
-		else [strongSelf fire:@"loop" done:^(NSTimeInterval spent, BOOL failed) {
+		if (agaCovered) [strongSelf scheduleLoop:weakScript took:0];
+		else [strongSelf fire:weakScript trigger:@"loop" done:^(NSTimeInterval spent, BOOL failed) {
 			// a failing script would only fail again
-			if (!failed) [weakSelf scheduleLoop:spent];
+			if (!failed) [weakSelf scheduleLoop:weakScript took:spent];
 		}];
 	}];
 }
 
-- (void)fire:(NSString *)trigger done:(void (^)(NSTimeInterval, BOOL))done {
-	if (_stopped || !_script || agaCovered) return;
-	NSDictionary *item = _script;
-	NSUInteger count = ++_runs;
+- (void)fire:(AGAElementScript *)script trigger:(NSString *)trigger done:(void (^)(NSTimeInterval, BOOL))done {
+	if (_stopped || !script || agaCovered) return;
+	NSDictionary *item = script.item;
+	NSUInteger count = ++script.runs;
 	__weak __typeof__(self) weakSelf = self;
 	dispatch_async(agaScriptQueue(), ^{
 		NSString *shown = nil, *error = nil;
@@ -313,27 +346,37 @@ static void agaTapped(NSString *reason);
 		NSString *printed = AGAScriptRunEvent(item, trigger, count, &shown, &error);
 		CFTimeInterval spent = CACurrentMediaTime() - start;
 		dispatch_async(dispatch_get_main_queue(), ^{
-			[weakSelf finished:trigger printed:printed shown:shown error:error];
+			[weakSelf finished:script trigger:trigger printed:printed shown:shown error:error];
 			if (done) done(spent, error != nil);
 		});
 	});
 }
 
-- (void)finished:(NSString *)trigger printed:(NSString *)printed shown:(NSString *)shown error:(NSString *)error {
+- (void)finished:(AGAElementScript *)script trigger:(NSString *)trigger printed:(NSString *)printed shown:(NSString *)shown error:(NSString *)error {
 	if (_stopped) return;
-	if ([trigger isEqualToString:@"tap"]) _tapQueued = NO;
+	if ([trigger isEqualToString:@"tap"]) script.tapQueued = NO;
 	if (printed.length) AGALog(@"script (%@): %@", trigger, printed);
 	if (error) AGALog(@"script (%@) failed: %@", trigger, error);
-	// only touch the label on a change, so the display can stay idle
 	NSString *text = error ? [@"Script error: " stringByAppendingString:error] : shown;
-	if (text && ![text isEqualToString:_shown.text]) _shown.text = text;
+	if (!text) return;
+	script.shown = text;
+	NSMutableArray *lines = [NSMutableArray array];
+	for (AGAElementScript *other in _scripts) {
+		if (other.shown.length) [lines addObject:other.shown];
+	}
+	NSString *all = [lines componentsJoinedByString:@"\n"];
+	// only touch the label on a change, so the display can stay idle
+	if (![all isEqualToString:_shown.text]) _shown.text = all;
 }
 
 - (void)scriptTapped {
-	// quick taps must not queue up runs
-	if (_tapQueued || agaCovered) return;
-	_tapQueued = YES;
-	[self fire:@"tap" done:nil];
+	if (agaCovered) return;
+	for (AGAElementScript *script in _scripts) {
+		// quick taps must not queue up runs
+		if (![script.triggers[@"tap"] boolValue] || script.tapQueued) continue;
+		script.tapQueued = YES;
+		[self fire:script trigger:@"tap" done:nil];
+	}
 }
 
 - (void)shift {
@@ -364,8 +407,10 @@ static void agaTapped(NSString *reason);
 - (void)stop {
 	_stopped = YES;
 	[_timer invalidate];
-	[_after invalidate];
-	[_loop invalidate];
+	for (AGAElementScript *script in _scripts) {
+		[script.after invalidate];
+		[script.loop invalidate];
+	}
 	[_canvas stopMedia];
 }
 @end

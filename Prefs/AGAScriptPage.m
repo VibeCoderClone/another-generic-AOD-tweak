@@ -4,12 +4,16 @@
 
 @implementation AGAScriptPage {
 	AGACanvas *_canvas;
+	NSMutableDictionary *_element;
 	UITextView *_source, *_output;
 	UIBarButtonItem *_triggers;
 }
 
-- (instancetype)initWithCanvas:(AGACanvas *)canvas {
-	if ((self = [super init])) _canvas = canvas;
+- (instancetype)initWithCanvas:(AGACanvas *)canvas element:(NSMutableDictionary *)element {
+	if ((self = [super init])) {
+		_canvas = canvas;
+		_element = element;
+	}
 	return self;
 }
 
@@ -32,7 +36,7 @@
 	self.navigationItem.rightBarButtonItems = @[run, _triggers];
 
 	_source = [self textView];
-	_source.text = _canvas.theme[@"script"] ?: @"print(\"hello from aga\")";
+	_source.text = _element[@"script"] ?: @"print(\"hello from aga\")";
 	_source.accessibilityLabel = @"Lua script";
 	// code must stay as typed
 	_source.autocorrectionType = UITextAutocorrectionTypeNo;
@@ -66,7 +70,7 @@
 	[super viewWillAppear:animated];
 	UISheetPresentationController *sheet = self.navigationController.sheetPresentationController;
 	[sheet animateChanges:^{ sheet.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge; }];
-	if (AGAScriptHasTriggers(_canvas.theme) && (AGAScriptPermissions([self item]) & [self needed]) != [self needed]) {
+	if (AGAScriptHasTriggers(_element) && (AGAScriptPermissions([self item]) & [self needed]) != [self needed]) {
 		_output.text = @"Triggers are on, but this version of the script isn't allowed yet. Press Run to allow it.";
 	}
 }
@@ -78,10 +82,10 @@
 
 // the untouched example is only saved if a trigger is going to run it
 - (void)store {
-	NSString *old = _canvas.theme[@"script"], *text = _source.text;
-	BOOL example = !old && [text isEqualToString:@"print(\"hello from aga\")"] && !AGAScriptHasTriggers(_canvas.theme);
+	NSString *old = _element[@"script"], *text = _source.text;
+	BOOL example = !old && [text isEqualToString:@"print(\"hello from aga\")"] && !AGAScriptHasTriggers(_element);
 	if (example || text == old || [text isEqualToString:old]) return;
-	_canvas.theme[@"script"] = text.length ? [text copy] : nil;
+	_element[@"script"] = text.length ? [text copy] : nil;
 	[_canvas save];
 }
 
@@ -90,7 +94,7 @@
 }
 
 - (AGAPermission)needed {
-	return AGAPermissionRun | (AGAScriptHasTriggers(_canvas.theme) ? AGAPermissionAuto : 0);
+	return AGAPermissionRun | (AGAScriptHasTriggers(_element) ? AGAPermissionAuto : 0);
 }
 
 // asks once for each version of the script, only when it could actually run
@@ -108,7 +112,8 @@
 		preferredStyle:UIAlertControllerStyleAlert];
 	[alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
 	[alert addAction:[UIAlertAction actionWithTitle:@"Allow" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-		AGAScriptSetPermissions(item, needed);
+		// elements with the same script share a grant, so never take any away
+		AGAScriptSetPermissions(item, needed | AGAScriptPermissions(item));
 		then();
 	}]];
 	alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -133,9 +138,9 @@
 #pragma mark - Triggers
 
 - (void)setTrigger:(NSString *)key to:(NSInteger)value {
-	NSMutableDictionary *triggers = [NSMutableDictionary dictionaryWithDictionary:_canvas.theme[@"triggers"] ?: @{}];
+	NSMutableDictionary *triggers = [NSMutableDictionary dictionaryWithDictionary:_element[@"triggers"] ?: @{}];
 	triggers[key] = value ? @(value) : nil;
-	_canvas.theme[@"triggers"] = triggers.count ? [triggers copy] : nil;
+	_element[@"triggers"] = triggers.count ? [triggers copy] : nil;
 	[self store];
 	[_canvas save];
 	_triggers.menu = [self triggerMenu];
@@ -155,7 +160,7 @@
 }
 
 - (UIMenu *)times:(NSString *)title key:(NSString *)key values:(NSArray<NSNumber *> *)values {
-	NSInteger current = [_canvas.theme[@"triggers"][key] integerValue];
+	NSInteger current = [_element[@"triggers"][key] integerValue];
 	NSMutableArray *choices = [NSMutableArray array];
 	for (NSNumber *value in values) {
 		NSInteger seconds = value.integerValue;
@@ -166,7 +171,7 @@
 }
 
 - (UIMenu *)triggerMenu {
-	NSDictionary *triggers = _canvas.theme[@"triggers"];
+	NSDictionary *triggers = _element[@"triggers"];
 	BOOL once = [triggers[@"once"] boolValue], tap = [triggers[@"tap"] boolValue];
 	return [UIMenu menuWithTitle:@"Run on the AOD" children:@[
 		[self choice:@"Once, when it appears" key:@"once" value:!once on:once],

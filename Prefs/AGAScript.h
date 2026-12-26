@@ -1,7 +1,8 @@
 #import <Foundation/Foundation.h>
 
 // Theme scripts, run from the editor's script page and by triggers on the AOD
-// A theme item is {name, data}, its script is the string data[@"script"]
+// Every element has its own script and triggers. They run as an item {name, data}:
+// the theme's name, and data[@"script"] from the element
 
 typedef NS_OPTIONS(NSUInteger, AGAPermission) {
 	AGAPermissionNone = 0,
@@ -21,5 +22,5 @@ NSString *AGAScriptRun(NSDictionary *item, NSString **error);
 // with aga.trigger and aga.count set. *shown is the aga.show() text, nil if not called
 NSString *AGAScriptRunEvent(NSDictionary *item, NSString *trigger, NSUInteger count, NSString **shown, NSString **error);
 
-// theme "triggers": once and tap are on or off, after and loop are seconds (0 is off)
+// element "triggers": once and tap are on or off, after and loop are seconds (0 is off)
 BOOL AGAScriptHasTriggers(NSDictionary *data);

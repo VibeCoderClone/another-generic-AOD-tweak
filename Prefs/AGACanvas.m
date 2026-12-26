@@ -200,6 +200,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		_groups = [NSMutableArray array];
 		for (NSDictionary *group in saved[@"groups"]) [_groups addObject:[group mutableCopy]];
 		[self addDefaults];
+		[self adoptThemeScript];
 		[self linkMasks];
 		AGAGroupsNormalize(_elements, _groups);
 		_anchor = -1;
@@ -220,13 +221,39 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	}
 }
 
+// themes used to have one script for everything, it moves to the clock, or
+// failing that to the first element that can run it
+- (void)adoptThemeScript {
+	if (!_theme[@"script"] && !_theme[@"triggers"]) return;
+	NSMutableDictionary *target = nil;
+	for (NSMutableDictionary *element in _elements) {
+		if (element[@"script"] || [self flag:@"hidden" of:element]) continue;
+		if (!target || [element[@"type"] isEqual:@"time"]) target = element;
+	}
+	// with nowhere to put it, it stays in the theme until there is
+	if (!target) return;
+	target[@"script"] = _theme[@"script"];
+	target[@"triggers"] = _theme[@"triggers"];
+	[_theme removeObjectsForKeys:@[@"script", @"triggers"]];
+}
+
 - (void)reset {
+	// the new clock and date keep the old ones' scripts
+	NSMutableDictionary *kept = [NSMutableDictionary dictionary];
 	for (NSMutableDictionary *element in [_elements copy]) {
-		if (AGAIsLabel(element)) [self drop:element];
+		if (!AGAIsLabel(element)) continue;
+		if (element[@"script"]) kept[element[@"type"]] = element;
+		[self drop:element];
 	}
 	[_theme removeObjectForKey:@"hasClock"];
 	_selected = nil;
 	[self addDefaults];
+	for (NSMutableDictionary *element in _elements) {
+		NSDictionary *old = AGAIsLabel(element) ? kept[element[@"type"]] : nil;
+		if (!old) continue;
+		element[@"script"] = old[@"script"];
+		element[@"triggers"] = old[@"triggers"];
+	}
 	[self save];
 }
 

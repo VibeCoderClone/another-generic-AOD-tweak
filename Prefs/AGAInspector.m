@@ -121,10 +121,10 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 			@"Shows this layer only inside the shape of the layer under it."]];
 		// the keyframe system is not built yet, this is where it goes
 		[groups addObject:@[@"Animation", @[@{@"title": @"Keyframes", @"detail": @"Coming soon"}]]];
+		[groups addObject:@[@"Script", @[AGAAction(@"Edit and run script", @"script")], @"Lua, for this element only. Runs from here, or by itself on the AOD with a trigger."]];
 		[groups addObject:@[@"Layer", @[AGAAction(@"Bring forward", @"up"), AGAAction(@"Send backward", @"down"), AGAAction(@"Duplicate", @"copy"), AGAAction(@"Delete", @"delete")]]];
 		[groups addObject:@[@"", @[AGAAction(@"Show all layers", @"layers")]]];
 	}
-	[groups addObject:@[@"Script", @[AGAAction(@"Edit and run script", @"script")], @"Lua. Runs from here, or by itself on the AOD with a trigger."]];
 	_groups = groups;
 	[self.tableView reloadData];
 }
@@ -283,7 +283,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 			[self->_canvas save];
 		}];
 	} else if ([action isEqual:@"script"]) {
-		[self.navigationController pushViewController:[[AGAScriptPage alloc] initWithCanvas:_canvas] animated:YES];
+		[self.navigationController pushViewController:[[AGAScriptPage alloc] initWithCanvas:_canvas element:_canvas.selected] animated:YES];
 		return;
 	} else if ([action isEqual:@"reset"]) {
 		[_canvas reset];
@@ -414,12 +414,16 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		cell.accessoryView = [self togglesFor:element];
 		return cell;
 	}
-	if (AGAGroupOf(_canvas.groups, element)) {
-		cell.indentationLevel = 1;
-		cell.indentationWidth = 24;
-	}
 	cell.textLabel.text = AGAName(element);
-	cell.imageView.image = [_canvas thumbnailOf:element side:44];
+	UIImage *thumbnail = [_canvas thumbnailOf:element side:44];
+	if (AGAGroupOf(_canvas.groups, element)) {
+		// indentation leaves the image where it is, so pad the image itself,
+		// which pushes the text along with it
+		thumbnail = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(68, 44)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+			[thumbnail drawAtPoint:CGPointMake(24, 0)];
+		}];
+	}
+	cell.imageView.image = thumbnail;
 	NSDictionary *mask = [_canvas maskOf:element];
 	if (mask) {
 		// name the mask, it may be anywhere in the list after reordering
