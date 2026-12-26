@@ -6,6 +6,12 @@ static inline BOOL AGAIsPad(void) {
 	return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
 }
 
+// iPad themes carry their own design size, "canvas": [w, h]. Others fill the screen
+static inline CGSize AGACanvasSize(NSDictionary *theme, CGSize fallback) {
+	NSArray *size = theme[@"canvas"];
+	return size.count == 2 ? CGSizeMake([size[0] doubleValue], [size[1] doubleValue]) : fallback;
+}
+
 // Draws one theme. Elements are dictionaries: type, x (from the horizontal centre), y, w, h, plus text, image or points
 // squares and circles keep width and height equal
 static inline BOOL AGALocksAspect(NSDictionary *element) {

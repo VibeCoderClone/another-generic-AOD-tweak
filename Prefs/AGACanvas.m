@@ -183,7 +183,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		_shape = @"rect";
 		_pen = @"pencil";
 		_path = [NSMutableArray array];
-		_theme = [NSMutableDictionary dictionaryWithDictionary:@{@"color": @(AGA_CLOCK), @"time": AGAIsPad() ? @128 : @72, @"date": @15}];
+		_theme = [NSMutableDictionary dictionaryWithDictionary:@{@"color": @(AGA_CLOCK), @"time": AGAIsPad() || saved[@"canvas"] ? @128 : @72, @"date": @15}];
 		[_theme addEntriesFromDictionary:saved];
 		_elements = [NSMutableArray array];
 		for (NSDictionary *element in saved[@"elements"]) [_elements addObject:[element mutableCopy]];
@@ -316,9 +316,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 			[_views setObject:view forKey:element];
 			[self place:element in:view];
 		}
-		NSDictionary *mask = [self maskOf:element];
-		// lower layers come first, so the mask's view is already up to date
-		[self update:view maskedBy:mask ? [_views objectForKey:mask] : nil];
+		[self update:view];
 		// only reorder when needed, or layout would keep scheduling itself
 		if (index >= self.subviews.count || self.subviews[index] != view) [self insertSubview:view atIndex:index];
 		index++;
@@ -327,6 +325,11 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		if ([live containsObject:element]) continue;
 		[[_views objectForKey:element] removeFromSuperview];
 		[_views removeObjectForKey:element];
+	}
+	// every view is in place now, so masks above or below can be read
+	for (NSMutableDictionary *element in _elements) {
+		NSDictionary *mask = [self maskOf:element];
+		[self finish:[_views objectForKey:element] maskedBy:mask ? [_views objectForKey:mask] : nil];
 	}
 }
 
@@ -386,7 +389,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	return CGRectMake(CGRectGetMidX(bounds) - size.width / 2 + [self value:@"panX" of:element], CGRectGetMidY(bounds) - size.height / 2 + [self value:@"panY" of:element], size.width, size.height);
 }
 
-- (void)update:(AGAElementView *)view maskedBy:(AGAElementView *)base {
+- (void)update:(AGAElementView *)view {
 	NSDictionary *element = view.element;
 	CGRect frame = [self frameOf:element];
 	// pen strokes are wider than their points, so leave room for them
@@ -395,11 +398,17 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	view.bounds = CGRectMake(0, 0, frame.size.width + spill * 2, frame.size.height + spill * 2);
 	view.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
 	view.transform = CGAffineTransformMakeRotation([self value:@"rot" of:element] * M_PI / 180);
-	view.alpha = [self value:@"alpha" of:element] / 100;
-	// hiding a mask hides what it masks
-	view.hidden = [element[@"hidden"] boolValue] || base.hidden;
+	// a matte only lends its shape: invisible, but still selectable and movable
+	view.alpha = [self isMatte:element] ? 0 : [self value:@"alpha" of:element] / 100;
+	view.hidden = [element[@"hidden"] boolValue];
 	view.layer.cornerRadius = [element[@"type"] isEqual:@"picture"] ? [self value:@"radius" of:element] : 0;
 	view.media.frame = [self contentOf:element in:view.bounds];
+}
+
+- (void)finish:(AGAElementView *)view maskedBy:(AGAElementView *)base {
+	NSDictionary *element = view.element;
+	// hiding a mask hides what it masks
+	view.hidden = view.hidden || base.hidden;
 	if ([view.media isKindOfClass:AGAVideoView.class]) {
 		AVQueuePlayer *player = ((AGAVideoView *)view.media).player;
 		player.volume = [self value:@"volume" of:element] / 100;
@@ -432,7 +441,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	// a video or GIF has nothing to draw, its whole box is the mask
 	mask.backgroundColor = base.element[@"media"] ? UIColor.blackColor : UIColor.clearColor;
 	mask.layer.cornerRadius = base.layer.cornerRadius;
-	mask.alpha = base.alpha;
+	mask.alpha = [self value:@"alpha" of:base.element] / 100;
 	double turn = [self value:@"rot" of:view.element] * M_PI / 180;
 	CGPoint offset = CGPointApplyAffineTransform(CGPointMake(base.center.x - view.center.x, base.center.y - view.center.y), CGAffineTransformMakeRotation(-turn));
 	mask.transform = CGAffineTransformIdentity;
@@ -444,19 +453,27 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 // the nearest unmasked layer below. The bottom layer can't be masked
 - (NSDictionary *)maskOf:(NSDictionary *)element {
-	if (![element[@"clip"] boolValue]) return nil;
 	NSUInteger index = [_elements indexOfObjectIdenticalTo:(NSMutableDictionary *)element];
 	if (index == NSNotFound) return nil;
+	// "matte": masked by the layer directly above
+	if ([element[@"matte"] boolValue] && index + 1 < _elements.count) return _elements[index + 1];
+	if (![element[@"clip"] boolValue]) return nil;
 	while (index--) {
 		if (!index || ![_elements[index][@"clip"] boolValue]) return _elements[index];
 	}
 	return nil;
 }
 
+- (BOOL)isMatte:(NSDictionary *)element {
+	NSUInteger index = [_elements indexOfObjectIdenticalTo:(NSMutableDictionary *)element];
+	return index != NSNotFound && index > 0 && [_elements[index - 1][@"matte"] boolValue];
+}
+
 // layers masked by a deleted one are released, so they don't jump to whatever is further down
 - (void)drop:(NSMutableDictionary *)element {
 	NSUInteger index = [_elements indexOfObjectIdenticalTo:element];
 	if (index == NSNotFound) return;
+	if ([self isMatte:element]) [_elements[index - 1] removeObjectForKey:@"matte"];
 	if (![self maskOf:element]) {
 		for (NSUInteger i = index + 1; i < _elements.count && [_elements[i][@"clip"] boolValue]; i++) [_elements[i] removeObjectForKey:@"clip"];
 	}
@@ -838,6 +855,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	copy[@"x"] = @([copy[@"x"] doubleValue] + 16);
 	copy[@"y"] = @([copy[@"y"] doubleValue] + 16);
 	[copy removeObjectForKey:@"locked"];
+	[copy removeObjectForKey:@"matte"];
 	[_elements addObject:copy];
 	// the copy lands on top, keep it masked only if the mask is still the same layer
 	if ([self maskOf:copy] != [self maskOf:_selected]) [copy removeObjectForKey:@"clip"];

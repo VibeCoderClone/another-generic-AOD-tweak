@@ -54,7 +54,11 @@
 
 - (void)viewDidLoad {
 	[super viewDidLoad];
-	_canvas = [[AGACanvas alloc] initWithFrame:self.view.bounds theme:_initial];
+	_canvas = [[AGACanvas alloc] initWithFrame:(CGRect){CGPointZero, AGACanvasSize(_initial, self.view.bounds.size)} theme:_initial];
+	if (_initial[@"canvas"]) {
+		_canvas.layer.borderWidth = 2;
+		_canvas.layer.borderColor = AGAColor(AGA_GRAY).CGColor;
+	}
 	_canvas.changed = _changed;
 	self.view.tintColor = AGAColor(AGA_BLUE);
 	_zoom = 1;
@@ -62,6 +66,7 @@
 	UIPinchGestureRecognizer *pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinched:)];
 	UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panned:)];
 	pan.minimumNumberOfTouches = 2;
+	pan.maximumNumberOfTouches = 2;
 	for (UIGestureRecognizer *gesture in @[pinch, pan]) {
 		gesture.delegate = self;
 		[_canvas addGestureRecognizer:gesture];
@@ -187,24 +192,36 @@ static NSArray<NSArray *> *AGAShapeChoices(void) {
 
 - (void)applyZoom {
 	CGSize size = self.view.bounds.size;
-	CGFloat x = size.width * (_zoom - 1) / 2, y = size.height * (_zoom - 1) / 2;
+	CGSize design = AGACanvasSize(_initial, size);
+	// an iPad canvas is first shrunk to fit this screen
+	CGFloat scale = _zoom * MIN(size.width / design.width, size.height / design.height);
+	CGFloat x = MAX(0, (design.width * scale - size.width) / 2), y = MAX(0, (design.height * scale - size.height) / 2);
 	_pan = CGPointMake(MIN(x, MAX(-x, _pan.x)), MIN(y, MAX(-y, _pan.y)));
 	_canvas.transform = CGAffineTransformIdentity;
-	_canvas.bounds = self.view.bounds;
+	_canvas.bounds = (CGRect){CGPointZero, design};
 	_canvas.center = CGPointMake(size.width / 2 + _pan.x, size.height / 2 + _pan.y);
-	_canvas.transform = CGAffineTransformMakeScale(_zoom, _zoom);
+	_canvas.transform = CGAffineTransformMakeScale(scale, scale);
 	_fit.hidden = _zoom <= 1;
 }
 
+// zooms around the point between the fingers, not the middle of the screen
 - (void)pinched:(UIPinchGestureRecognizer *)pinch {
-	_zoom = MIN(5, MAX(1, _zoom * pinch.scale));
+	CGFloat factor = pinch.scale;
 	pinch.scale = 1;
+	// with one finger lifted the location jumps
+	if (pinch.numberOfTouches < 2) return;
+	CGFloat zoom = MIN(5, MAX(1, _zoom * factor)), change = zoom / _zoom;
+	CGPoint focus = [pinch locationInView:self.view];
+	CGPoint middle = CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds));
+	_pan = CGPointMake(focus.x - (focus.x - middle.x - _pan.x) * change - middle.x, focus.y - (focus.y - middle.y - _pan.y) * change - middle.y);
+	_zoom = zoom;
 	[self applyZoom];
 }
 
 - (void)panned:(UIPanGestureRecognizer *)pan {
 	CGPoint move = [pan translationInView:self.view];
 	[pan setTranslation:CGPointZero inView:self.view];
+	if (pan.numberOfTouches < 2) return;
 	_pan = CGPointMake(_pan.x + move.x, _pan.y + move.y);
 	[self applyZoom];
 }
@@ -272,16 +289,32 @@ static NSArray<NSArray *> *AGAShapeChoices(void) {
 	_canvas.tool = name;
 }
 
+// whether any pixel is really see-through, many PNGs only claim an alpha channel
+static BOOL AGAHasAlpha(UIImage *image) {
+	uint8_t pixels[64 * 64] = {0};
+	CGContextRef context = CGBitmapContextCreate(pixels, 64, 64, 8, 64, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+	if (!context) return NO;
+	CGContextDrawImage(context, CGRectMake(0, 0, 64, 64), image.CGImage);
+	CGContextRelease(context);
+	for (int i = 0; i < 64 * 64; i++) {
+		if (pixels[i] < 250) return YES;
+	}
+	return NO;
+}
+
 // shrunk, because photos and posters are stored in preferences
 static NSData *AGAShrink(UIImage *image) {
-	CGFloat scale = MIN(1, 800 / MAX(image.size.width, image.size.height));
+	BOOL alpha = AGAHasAlpha(image);
+	// PNG is much bigger than JPEG, so see-through pictures are kept smaller
+	CGFloat scale = MIN(1, (alpha ? 600 : 800) / MAX(image.size.width, image.size.height));
 	UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat new];
 	format.scale = 1;
-	format.opaque = YES;
+	format.opaque = !alpha;
 	CGSize size = CGSizeMake(floor(image.size.width * scale), floor(image.size.height * scale));
-	return [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] JPEGDataWithCompressionQuality:0.7 actions:^(UIGraphicsImageRendererContext *context) {
+	UIImage *small = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
 		[image drawInRect:(CGRect){CGPointZero, size}];
 	}];
+	return alpha ? UIImagePNGRepresentation(small) : UIImageJPEGRepresentation(small, 0.7);
 }
 
 - (void)addPicture:(UIImage *)image media:(NSString *)media kind:(NSString *)kind {
@@ -296,7 +329,7 @@ static NSData *AGAShrink(UIImage *image) {
 		NSMutableDictionary *extra = [NSMutableDictionary dictionaryWithObject:AGAShrink(image) forKey:@"image"];
 		if (media) [extra addEntriesFromDictionary:@{@"media": media, @"kind": kind}];
 		CGFloat width = 180, height = width * image.size.height / MAX(image.size.width, 1);
-		[self->_canvas add:@"picture" frame:CGRectMake(self.view.bounds.size.width / 2 - width / 2, 300, width, height) extra:extra];
+		[self->_canvas add:@"picture" frame:CGRectMake(self->_canvas.bounds.size.width / 2 - width / 2, 300, width, height) extra:extra];
 		if ([kind isEqualToString:@"video"]) self->_canvas.sound = YES;
 		AGALog(@"added %@ %@", kind, media);
 	});

@@ -49,6 +49,8 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 	for (NSString *key in @[@"color", @"time", @"date", @"hasClock"]) {
 		if (data[key] && !AGASaneNumber(data[key], [key isEqual:@"color"] ? 0xffffff : 1000)) return [NSString stringWithFormat:@"Bad value for %@.", key];
 	}
+	NSArray *canvas = data[@"canvas"];
+	if (canvas && (![canvas isKindOfClass:NSArray.class] || canvas.count != 2 || !AGASaneNumber(canvas[0], 4000) || !AGASaneNumber(canvas[1], 4000) || [canvas[0] doubleValue] < 100 || [canvas[1] doubleValue] < 100)) return @"Bad canvas size.";
 	id elements = data[@"elements"] ?: @[];
 	if (![elements isKindOfClass:NSArray.class]) return @"Element list is damaged.";
 	NSDictionary *needs = @{@"shape": NSNull.class, @"picture": NSData.class, @"text": NSString.class, @"pen": NSArray.class, @"time": NSNull.class, @"date": NSNull.class};
@@ -58,7 +60,7 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 		for (NSString *key in @[@"x", @"y", @"w", @"h"]) {
 			if (!AGASaneNumber(element[key], 10000)) return @"An element has no position.";
 		}
-		for (NSString *key in @[@"alpha", @"rot", @"radius", @"line", @"font", @"zoom", @"panX", @"panY", @"speed", @"hidden", @"locked", @"vector", @"closed", @"clip", @"volume"]) {
+		for (NSString *key in @[@"alpha", @"rot", @"radius", @"line", @"font", @"zoom", @"panX", @"panY", @"speed", @"hidden", @"locked", @"vector", @"closed", @"clip", @"matte", @"volume"]) {
 			if (element[key] && !AGASaneNumber(element[key], 10000)) return @"An element has a bad setting.";
 		}
 		if (element[@"color"] && !AGASaneNumber(element[@"color"], 0xffffff)) return @"An element has a bad color.";
@@ -204,6 +206,7 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 	UITextField *_name, *_about;
 	UIImageView *_preview;
 	UILabel *_file;
+	UISegmentedControl *_device;
 	NSData *_icon;
 }
 - (UILabel *)caption:(NSString *)text {
@@ -255,7 +258,12 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 	[done.heightAnchor constraintEqualToConstant:44].active = YES;
 	[done addTarget:self action:@selector(finish) forControlEvents:UIControlEventTouchUpInside];
 
-	UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[[self caption:@"Project name"], _name, [self caption:@"Description"], _about, icon, done]];
+	_device = [[UISegmentedControl alloc] initWithItems:@[@"iPhone", @"iPad"]];
+	_device.selectedSegmentIndex = AGAIsPad() ? 1 : 0;
+	_device.accessibilityLabel = @"Theme device";
+	// on an iPad the normal canvas already is the iPad one
+	_device.hidden = AGAIsPad();
+	UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[[self caption:@"Project name"], _name, [self caption:@"Description"], _about, _device, icon, done]];
 	all.axis = UILayoutConstraintAxisVertical;
 	all.spacing = 12;
 	[all setCustomSpacing:6 afterView:all.arrangedSubviews[0]];
@@ -305,6 +313,8 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 	if (!name.length) name = [NSString stringWithFormat:@"Theme %lu", (unsigned long)AGAThemes().count + 1];
 	NSMutableDictionary *theme = [@{@"id": NSUUID.UUID.UUIDString, @"name": name, @"description": _about.text ?: @"", @"data": @{}} mutableCopy];
 	if (_icon) theme[@"icon"] = _icon;
+	// portrait iPad Air points
+	if (!AGAIsPad() && _device.selectedSegmentIndex == 1) theme[@"data"] = @{@"canvas": @[@820, @1180]};
 	self.create(theme);
 }
 @end
@@ -343,7 +353,7 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 	[super viewWillAppear:animated];
 	[_canvas removeFromSuperview];
 	// a screen-sized canvas, scaled down to fit under the bar
-	_canvas = [[AGACanvas alloc] initWithFrame:UIScreen.mainScreen.bounds theme:self.item[@"data"]];
+	_canvas = [[AGACanvas alloc] initWithFrame:(CGRect){CGPointZero, AGACanvasSize(self.item[@"data"], UIScreen.mainScreen.bounds.size)} theme:self.item[@"data"]];
 	_canvas.userInteractionEnabled = NO;
 	_canvas.layer.cornerRadius = 36;
 	_canvas.layer.borderWidth = 2;
@@ -394,9 +404,11 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 }
 - (instancetype)initWithTheme:(NSDictionary *)data {
 	if ((self = [super init])) {
-		CGSize screen = UIScreen.mainScreen.bounds.size;
+		CGSize screen = AGACanvasSize(data, UIScreen.mainScreen.bounds.size);
+		CGFloat fit = MIN(1, MIN(UIScreen.mainScreen.bounds.size.width / screen.width, UIScreen.mainScreen.bounds.size.height / screen.height));
+		screen = CGSizeMake(screen.width * fit, screen.height * fit);
 		self.preferredContentSize = CGSizeMake(screen.width * 0.7, screen.height * 0.7);
-		_canvas = [[AGACanvas alloc] initWithFrame:UIScreen.mainScreen.bounds theme:data];
+		_canvas = [[AGACanvas alloc] initWithFrame:(CGRect){CGPointZero, AGACanvasSize(data, UIScreen.mainScreen.bounds.size)} theme:data];
 		_canvas.userInteractionEnabled = NO;
 	}
 	return self;

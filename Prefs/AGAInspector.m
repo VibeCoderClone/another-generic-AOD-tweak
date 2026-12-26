@@ -315,8 +315,14 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 	self.tableView.dragDelegate = self;
 	self.tableView.dragInteractionEnabled = YES;
 	self.tableView.rowHeight = 56;
+}
+
+// set on every appearance: a cancelled swipe-down also runs viewWillDisappear
+- (void)viewWillAppear:(BOOL)animated {
+	[super viewWillAppear:animated];
 	__weak __typeof__(self) weakSelf = self;
 	_canvas.saved = ^{ [weakSelf.tableView reloadData]; };
+	[self.tableView reloadData];
 }
 
 - (void)close {
@@ -338,7 +344,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 }
 
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
-	return @"Hold and drag to reorder. Swipe left to delete, right to mask with the layer below.";
+	return @"Hold and drag to reorder. Swipe left to delete, right to mask the layer below. Hold without moving for more.";
 }
 
 - (UIButton *)toggle:(NSString *)key of:(NSMutableDictionary *)element on:(NSString *)on off:(NSString *)off x:(CGFloat)x {
@@ -346,10 +352,13 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 	button.frame = CGRectMake(x, 0, 44, 44);
 	[button setImage:AGAMenuIcon([element[key] boolValue] ? on : off) forState:UIControlStateNormal];
 	button.accessibilityLabel = key;
+	button.tintColor = [element[key] boolValue] ? UIColor.systemOrangeColor : UIColor.systemGrayColor;
 	__weak AGACanvas *canvas = _canvas;
+	__weak __typeof__(self) weakSelf = self;
 	[button addAction:[UIAction actionWithHandler:^(UIAction *action) {
 		element[key] = @(![element[key] boolValue]);
 		[canvas save];
+		[weakSelf.tableView reloadData];
 	}] forControlEvents:UIControlEventTouchUpInside];
 	return button;
 }
@@ -359,8 +368,14 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.textLabel.text = AGAName(element);
 	cell.imageView.image = [_canvas thumbnailOf:element side:44];
-	// masked layers sit indented over the one that masks them
-	if ([_canvas maskOf:element]) cell.indentationLevel = 2;
+	if ([element[@"matte"] boolValue] && [_canvas maskOf:element]) {
+		// an arrow in front of the preview: masked by the row above
+		UIImage *thumbnail = cell.imageView.image;
+		cell.imageView.image = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(68, 44)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+			[@"↳" drawAtPoint:CGPointMake(2, 8) withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:22], NSForegroundColorAttributeName: AGAColor(AGA_CLOCK)}];
+			[thumbnail drawAtPoint:CGPointMake(24, 0)];
+		}];
+	} else if ([_canvas maskOf:element]) cell.indentationLevel = 2;
 	if (element == _canvas.selected) cell.textLabel.textColor = self.view.tintColor;
 	UIView *toggles = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 88, 44)];
 	[toggles addSubview:[self toggle:@"locked" of:element on:@"lock" off:@"lock-open" x:0]];
@@ -389,15 +404,65 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 	[_canvas moveElement:[self layerAt:from.row] toIndex:_canvas.elements.count - 1 - to.row];
 }
 
+// makes this layer the mask of the one below it, or releases it
+- (void)toggleMask:(NSMutableDictionary *)element {
+	NSUInteger index = [_canvas.elements indexOfObjectIdenticalTo:element];
+	if (index == NSNotFound || !index) return;
+	NSMutableDictionary *below = _canvas.elements[index - 1];
+	if ([below[@"matte"] boolValue]) [below removeObjectForKey:@"matte"];
+	else {
+		below[@"matte"] = @YES;
+		[below removeObjectForKey:@"clip"];
+		[element removeObjectForKey:@"matte"];
+		[element removeObjectForKey:@"clip"];
+	}
+	[_canvas save];
+	[self.tableView reloadData];
+}
+
+// hold a layer for its menu
+- (UIContextMenuConfiguration *)tableView:(UITableView *)table contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)path point:(CGPoint)point {
+	NSMutableDictionary *element = [self layerAt:path.row];
+	BOOL bottom = path.row == (NSInteger)_canvas.elements.count - 1;
+	BOOL masking = !bottom && [[self layerAt:path.row + 1][@"matte"] boolValue];
+	return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^(NSArray<UIMenuElement *> *suggested) {
+		UIAction *(^item)(NSString *, NSString *, void (^)(void)) = ^(NSString *title, NSString *icon, void (^run)(void)) {
+			return [UIAction actionWithTitle:title image:AGAMenuIcon(icon) identifier:nil handler:^(UIAction *action) {
+				run();
+				[self.tableView reloadData];
+			}];
+		};
+		void (^flip)(NSString *) = ^(NSString *key) {
+			element[key] = @(![element[key] boolValue]);
+			[self->_canvas save];
+		};
+		UIAction *mask = item(masking ? @"Stop masking layer below" : @"Masking layer below", @"layers", ^{ [self toggleMask:element]; });
+		if (bottom) mask.attributes = UIMenuElementAttributesDisabled;
+		UIAction *remove = item(@"Delete", @"trash-2", ^{
+			self->_canvas.selected = element;
+			[self->_canvas removeSelected];
+		});
+		remove.attributes = UIMenuElementAttributesDestructive;
+		return [UIMenu menuWithChildren:@[mask,
+			item(@"Duplicate", @"square-plus", ^{
+				self->_canvas.selected = element;
+				[self->_canvas duplicateSelected];
+			}),
+			item([element[@"hidden"] boolValue] ? @"Show" : @"Hide", @"eye", ^{ flip(@"hidden"); }),
+			item([element[@"locked"] boolValue] ? @"Unlock" : @"Lock", @"lock", ^{ flip(@"locked"); }),
+			remove]];
+	}];
+}
+
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)table leadingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)path {
 	NSMutableDictionary *element = [self layerAt:path.row];
 	// the last row is the bottom layer, nothing is under it
 	if (path.row == (NSInteger)_canvas.elements.count - 1) return [UISwipeActionsConfiguration configurationWithActions:@[]];
-	BOOL masked = [element[@"clip"] boolValue];
-	UIContextualAction *mask = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:masked ? @"Unmask" : @"Mask" handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
-		element[@"clip"] = @(!masked);
+	NSMutableDictionary *below = [self layerAt:path.row + 1];
+	BOOL masking = [below[@"matte"] boolValue];
+	UIContextualAction *mask = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:masking ? @"Unmask" : @"Mask" handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
 		done(YES);
-		[self->_canvas save];
+		[self toggleMask:element];
 	}];
 	mask.backgroundColor = AGAColor(AGA_BLUE_FILL);
 	return [UISwipeActionsConfiguration configurationWithActions:@[mask]];

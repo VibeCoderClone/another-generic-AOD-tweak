@@ -154,6 +154,7 @@ static void agaTapped(NSString *reason);
 @end
 @implementation AGAAODController {
 	AGACanvas *_canvas;
+	CGFloat _scale;
 	NSTimer *_timer;
 }
 - (BOOL)_canShowWhileLocked {
@@ -170,7 +171,13 @@ static void agaTapped(NSString *reason);
 	self.view.backgroundColor = UIColor.blackColor;
 	NSDictionary *theme = agaPref(@"theme");
 	AGALog(@"building AOD view: bounds=%@ hasTheme=%d", NSStringFromCGRect(self.view.bounds), [theme isKindOfClass:NSDictionary.class]);
-	_canvas = [[AGACanvas alloc] initWithFrame:self.view.bounds theme:[theme isKindOfClass:NSDictionary.class] ? theme : @{}];
+	if (![theme isKindOfClass:NSDictionary.class]) theme = @{};
+	CGSize screen = self.view.bounds.size, design = AGACanvasSize(theme, screen);
+	_canvas = [[AGACanvas alloc] initWithFrame:(CGRect){CGPointZero, design} theme:theme];
+	// an iPad theme is fitted to whatever screen shows it
+	_scale = MIN(screen.width / design.width, screen.height / design.height);
+	_canvas.center = CGPointMake(screen.width / 2, screen.height / 2);
+	_canvas.transform = CGAffineTransformMakeScale(_scale, _scale);
 	_canvas.userInteractionEnabled = NO;
 	_canvas.sound = YES;
 	[self.view addSubview:_canvas];
@@ -193,7 +200,7 @@ static void agaTapped(NSString *reason);
 	// kept between activations, so short ones don't reuse the same pixels
 	static NSUInteger step;
 	step = (step + 1) % 8;
-	_canvas.transform = CGAffineTransformMakeTranslation(offsets[step][0], offsets[step][1]);
+	_canvas.transform = CGAffineTransformMake(_scale, 0, 0, _scale, offsets[step][0], offsets[step][1]);
 	AGALog(@"anti burn-in: offset=(%d, %d)", offsets[step][0], offsets[step][1]);
 }
 - (void)tick {
