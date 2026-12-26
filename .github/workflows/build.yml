@@ -1,8 +1,7 @@
 name: Build rootless
 
+# pushes go to ci.yml, which starts this workflow
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
   release:
     types: [published]
@@ -10,7 +9,7 @@ on:
 permissions:
   contents: write
 
-# a new push cancels the runs still going for the same branch
+# a newer build cancels the runs still going for the same branch
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

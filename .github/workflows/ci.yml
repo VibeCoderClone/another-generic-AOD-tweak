@@ -1,0 +1,85 @@
+name: CI (Linux)
+
+# Takes the push, starts the macOS build from a small Linux runner, watches it
+# and reruns it if it fails
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Build run to watch (leave empty to start a new build)
+        required: false
+
+permissions:
+  actions: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-slim
+    # the hard limit of this runner
+    timeout-minutes: 15
+    steps:
+      - name: Run the build and retry it on failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID=$(gh api "repos/$GH_REPO/actions/workflows/build.yml/dispatches" \
+              -f ref="$BRANCH" -F return_run_details=true --jq .workflow_run_id)
+          fi
+          echo "Watching $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$RUN_ID"
+
+          retried=0
+          # stop well before the job limit and leave the rest to a new run
+          while [ "$SECONDS" -lt 720 ]; do
+            sleep 30
+            state=$(gh run view "$RUN_ID" --json status,conclusion,attempt \
+              --jq '"\(.status) \(.attempt) \(.conclusion)"') || continue
+            read -r status attempt conclusion <<< "$state"
+
+            # right after a rerun the old attempt can still be reported
+            if [ "$status" != completed ] || [ "$attempt" -le "$retried" ]; then
+              continue
+            fi
+
+            case "$conclusion" in
+              success)
+                echo "Build passed on attempt $attempt"
+                exit 0
+                ;;
+              cancelled)
+                echo "Build was cancelled, most likely by a newer push"
+                exit 0
+                ;;
+              failure | timed_out)
+                # attempt 1 is the original run, so this allows 5 retries
+                if [ "$attempt" -gt 5 ]; then
+                  echo "::error::Build still failing after $attempt attempts"
+                  exit 1
+                fi
+                # rerunning an outdated run would cancel the newer one
+                newest=$(gh run list --workflow build.yml --branch "$BRANCH" --limit 1 \
+                  --json databaseId --jq '.[0].databaseId') || continue
+                if [ "$newest" != "$RUN_ID" ]; then
+                  echo "Not retrying, the newest run on $BRANCH is $newest"
+                  exit 0
+                fi
+                echo "Attempt $attempt ended with $conclusion, retrying"
+                if gh run rerun "$RUN_ID"; then
+                  retried=$attempt
+                fi
+                ;;
+              *)
+                echo "::error::Build ended with $conclusion"
+                exit 1
+                ;;
+            esac
+          done
+
+          echo "Build not finished yet, handing over to a new run"
+          gh workflow run ci.yml --ref "$BRANCH" -f run_id="$RUN_ID"

@@ -1,4 +1,4 @@
-name: Retry failed build
+name: Retry failed release build
 
 on:
   workflow_run:
@@ -8,14 +8,16 @@ on:
 permissions:
   actions: write
 
+# builds started by a push are retried by ci.yml
 jobs:
   retry:
     # attempt 1 is the original run, so this allows 5 retries.
-    # Cancelled runs are left alone, as a newer push is what cancels them
+    # Cancelled runs are left alone
     if: >-
-      contains(fromJSON('["failure", "timed_out"]'), github.event.workflow_run.conclusion)
+      github.event.workflow_run.event == 'release'
+      && contains(fromJSON('["failure", "timed_out"]'), github.event.workflow_run.conclusion)
       && github.event.workflow_run.run_attempt <= 5
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     steps:
       - name: Run the build again
         env:
