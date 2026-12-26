@@ -10,6 +10,7 @@
 #import <ptrauth.h>
 #import "Prefs/AGACanvas.h"
 #import "Prefs/AGALog.h"
+#import "Prefs/AGAScript.h"
 
 static NSString * nsDomainString = @"org.maberu-studio.another-generic-aod-tweak";
 static NSString * nsNotificationString = @"org.maberu-studio.another-generic-aod-tweak/preferences.changed";
@@ -17,6 +18,24 @@ static BOOL enabled;
 
 static id agaPref(NSString *key) {
 	return [[NSUserDefaults standardUserDefaults] objectForKey:key inDomain:nsDomainString];
+}
+
+// AGAScript.m reads the preferences through these, the bundle has its own
+id AGAGet(NSString *key, id fallback) {
+	return agaPref(key) ?: fallback;
+}
+void AGASet(NSString *key, id value) {
+	[[NSUserDefaults standardUserDefaults] setObject:value forKey:key inDomain:nsDomainString];
+}
+
+// one at a time and at low priority, so scripts can't pile up or stall SpringBoard
+static dispatch_queue_t agaScriptQueue(void) {
+	static dispatch_queue_t queue;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		queue = dispatch_queue_create("aga.script", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+	});
+	return queue;
 }
 
 static void notificationCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
@@ -159,6 +178,12 @@ static void agaTapped(NSString *reason);
 	AGACanvas *_canvas;
 	CGFloat _scale;
 	NSTimer *_timer;
+	// the applied theme's script and its triggers
+	NSDictionary *_script, *_triggers;
+	UILabel *_shown;
+	NSTimer *_after, *_loop;
+	NSUInteger _runs;
+	BOOL _stopped, _tapQueued;
 }
 - (BOOL)_canShowWhileLocked {
 	return YES;
@@ -184,9 +209,18 @@ static void agaTapped(NSString *reason);
 	_canvas.userInteractionEnabled = NO;
 	_canvas.sound = YES;
 	[self.view addSubview:_canvas];
+	[self loadScript:theme];
 	[self shift];
 	// tap to get back to the lock screen
-	[self.view addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)]];
+	UITapGestureRecognizer *leave = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)];
+	[self.view addGestureRecognizer:leave];
+	if ([_triggers[@"tap"] boolValue]) {
+		// one tap runs the script, so leaving takes two
+		leave.numberOfTapsRequired = 2;
+		UITapGestureRecognizer *run = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(scriptTapped)];
+		[run requireGestureRecognizerToFail:leave];
+		[self.view addGestureRecognizer:run];
+	}
 
 	// redraw at the start of every minute, a still picture lets the display idle
 	NSDate *next = [NSDate dateWithTimeIntervalSinceReferenceDate:(floor(NSDate.timeIntervalSinceReferenceDate / 60) + 1) * 60];
@@ -195,7 +229,113 @@ static void agaTapped(NSString *reason);
 		[weakSelf tick];
 	}];
 	[NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
+	[self startScript];
 }
+
+#pragma mark Scripts
+
+// leaves _script nil unless triggers are set, allowed and Scripting is on
+- (void)loadScript:(NSDictionary *)theme {
+	if (!AGAScriptHasTriggers(theme) || ![theme[@"script"] length] || ![agaPref(@"scripting") boolValue]) return;
+	NSString *name = @"";
+	for (NSDictionary *item in agaPref(@"themes")) {
+		if ([item[@"id"] isEqual:agaPref(@"activeTheme")]) name = item[@"name"];
+	}
+	CGSize screen = self.view.bounds.size;
+	_shown = [[UILabel alloc] initWithFrame:CGRectMake(20, screen.height - 140, screen.width - 40, 90)];
+	_shown.numberOfLines = 4;
+	_shown.textAlignment = NSTextAlignmentCenter;
+	_shown.font = [UIFont systemFontOfSize:15];
+	_shown.textColor = AGAColor(AGA_CLOCK);
+	[self.view addSubview:_shown];
+	NSDictionary *item = @{@"name": name, @"data": theme};
+	AGAPermission needed = AGAPermissionRun | AGAPermissionAuto;
+	if ((AGAScriptPermissions(item) & needed) != needed) {
+		_shown.text = @"Script not allowed yet: open it in the editor and press Run";
+		AGALog(@"script triggers skipped, no permission for this version");
+		return;
+	}
+	_script = item;
+	_triggers = theme[@"triggers"];
+}
+
+- (NSTimer *)timer:(NSTimeInterval)seconds run:(void (^)(void))block {
+	NSTimer *timer = [NSTimer timerWithTimeInterval:seconds repeats:NO block:^(NSTimer *ignored) { block(); }];
+	// lets iOS group wakeups
+	timer.tolerance = seconds / 10;
+	[NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+	return timer;
+}
+
+- (void)startScript {
+	if (!_script) return;
+	if ([_triggers[@"once"] boolValue]) [self fire:@"once" done:nil];
+	double after = [_triggers[@"after"] doubleValue];
+	if (after > 0) [self scheduleAfter:after];
+	[self scheduleLoop:0];
+}
+
+- (void)scheduleAfter:(NSTimeInterval)seconds {
+	__weak __typeof__(self) weakSelf = self;
+	_after = [self timer:seconds run:^{
+		// in a pocket, look again shortly
+		if (agaCovered) [weakSelf scheduleAfter:5];
+		else [weakSelf fire:@"after" done:nil];
+	}];
+}
+
+// the next round is only set up once the last has finished, and waits at least 20
+// times as long as that took, so a script uses no more than 5% of one core
+- (void)scheduleLoop:(NSTimeInterval)took {
+	double every = [_triggers[@"loop"] doubleValue];
+	if (_stopped || every <= 0) return;
+	__weak __typeof__(self) weakSelf = self;
+	_loop = [self timer:MAX(MAX(1, every), took * 20) run:^{
+		__typeof__(self) strongSelf = weakSelf;
+		if (!strongSelf) return;
+		// nothing to see in a pocket
+		if (agaCovered) [strongSelf scheduleLoop:0];
+		else [strongSelf fire:@"loop" done:^(NSTimeInterval spent, BOOL failed) {
+			// a failing script would only fail again
+			if (!failed) [weakSelf scheduleLoop:spent];
+		}];
+	}];
+}
+
+- (void)fire:(NSString *)trigger done:(void (^)(NSTimeInterval, BOOL))done {
+	if (_stopped || !_script || agaCovered) return;
+	NSDictionary *item = _script;
+	NSUInteger count = ++_runs;
+	__weak __typeof__(self) weakSelf = self;
+	dispatch_async(agaScriptQueue(), ^{
+		NSString *shown = nil, *error = nil;
+		CFTimeInterval start = CACurrentMediaTime();
+		NSString *printed = AGAScriptRunEvent(item, trigger, count, &shown, &error);
+		CFTimeInterval spent = CACurrentMediaTime() - start;
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[weakSelf finished:trigger printed:printed shown:shown error:error];
+			if (done) done(spent, error != nil);
+		});
+	});
+}
+
+- (void)finished:(NSString *)trigger printed:(NSString *)printed shown:(NSString *)shown error:(NSString *)error {
+	if (_stopped) return;
+	if ([trigger isEqualToString:@"tap"]) _tapQueued = NO;
+	if (printed.length) AGALog(@"script (%@): %@", trigger, printed);
+	if (error) AGALog(@"script (%@) failed: %@", trigger, error);
+	// only touch the label on a change, so the display can stay idle
+	NSString *text = error ? [@"Script error: " stringByAppendingString:error] : shown;
+	if (text && ![text isEqualToString:_shown.text]) _shown.text = text;
+}
+
+- (void)scriptTapped {
+	// quick taps must not queue up runs
+	if (_tapQueued || agaCovered) return;
+	_tapQueued = YES;
+	[self fire:@"tap" done:nil];
+}
+
 - (void)shift {
 	if (![agaPref(@"antiBurnIn") boolValue]) return;
 	// walk a small square so no pixel stays lit for long
@@ -204,6 +344,7 @@ static void agaTapped(NSString *reason);
 	static NSUInteger step;
 	step = (step + 1) % 8;
 	_canvas.transform = CGAffineTransformMake(_scale, 0, 0, _scale, offsets[step][0], offsets[step][1]);
+	_shown.transform = CGAffineTransformMakeTranslation(offsets[step][0], offsets[step][1]);
 	AGALog(@"anti burn-in: offset=(%d, %d)", offsets[step][0], offsets[step][1]);
 }
 - (void)tick {
@@ -216,11 +357,15 @@ static void agaTapped(NSString *reason);
 }
 - (void)setCovered:(BOOL)covered {
 	_canvas.hidden = covered;
+	_shown.hidden = covered;
 	if (covered) [_canvas stopMedia];
 	else [_canvas resumeMedia];
 }
 - (void)stop {
+	_stopped = YES;
 	[_timer invalidate];
+	[_after invalidate];
+	[_loop invalidate];
 	[_canvas stopMedia];
 }
 @end

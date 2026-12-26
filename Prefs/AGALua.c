@@ -10,11 +10,14 @@
 #define AGA_MEMORY (8 * 1024 * 1024)
 #define AGA_OUTPUT (16 * 1024)
 #define AGA_SECONDS 0.25
+#define AGA_SHOWN 256
 
 typedef struct {
 	size_t used, printed;
 	double deadline;
 	char output[AGA_OUTPUT + 1];
+	char shown[AGA_SHOWN + 1];
+	int showing;
 } AGARun;
 
 static double agaNow(void) {
@@ -73,7 +76,22 @@ static int agaPrint(lua_State *L) {
 	return 0;
 }
 
-static void agaSandbox(lua_State *L) {
+static int agaShowText(lua_State *L) {
+	AGARun *run = agaRunOf(L);
+	size_t length = 0;
+	const char *text = luaL_checklstring(L, 1, &length);
+	if (length > AGA_SHOWN) {
+		length = AGA_SHOWN;
+		// don't cut a UTF-8 character in half
+		while (length && (text[length] & 0xc0) == 0x80) length--;
+	}
+	memcpy(run->shown, text, length);
+	run->shown[length] = 0;
+	run->showing = 1;
+	return 0;
+}
+
+static void agaSandbox(lua_State *L, const char *trigger, unsigned count) {
 	static const luaL_Reg libraries[] = {{"", luaopen_base}, {LUA_TABLIBNAME, luaopen_table}, {LUA_STRLIBNAME, luaopen_string}, {LUA_MATHLIBNAME, luaopen_math}};
 	for (size_t i = 0; i < sizeof(libraries) / sizeof(*libraries); i++) {
 		lua_pushcfunction(L, libraries[i].func);
@@ -96,13 +114,27 @@ static void agaSandbox(lua_State *L) {
 	lua_newtable(L);
 	lua_pushcfunction(L, agaPrint);
 	lua_setfield(L, -2, "log");
-	lua_pushinteger(L, 1);
+	lua_pushinteger(L, 2);
 	lua_setfield(L, -2, "api");
+	lua_pushcfunction(L, agaShowText);
+	lua_setfield(L, -2, "show");
+	lua_pushstring(L, trigger);
+	lua_setfield(L, -2, "trigger");
+	lua_pushinteger(L, count);
+	lua_setfield(L, -2, "count");
 	lua_setglobal(L, "aga");
 }
 
 char *AGALuaRun(const char *source, size_t length, char **error) {
+	char *shown = NULL;
+	char *output = AGALuaRunEvent(source, length, "run", 1, &shown, error);
+	free(shown);
+	return output;
+}
+
+char *AGALuaRunEvent(const char *source, size_t length, const char *trigger, unsigned count, char **shown, char **error) {
 	*error = NULL;
+	*shown = NULL;
 	AGARun *run = calloc(1, sizeof(AGARun));
 	lua_State *L = run ? lua_newstate(agaAlloc, run) : NULL;
 	if (!L) {
@@ -110,7 +142,7 @@ char *AGALuaRun(const char *source, size_t length, char **error) {
 		*error = strdup("could not start LuaJIT");
 		return strdup("");
 	}
-	agaSandbox(L);
+	agaSandbox(L, trigger, count);
 	// "t" refuses bytecode, which can crash the VM
 	int status = luaL_loadbufferx(L, source, length, "=script", "t");
 	if (!status) {
@@ -124,6 +156,7 @@ char *AGALuaRun(const char *source, size_t length, char **error) {
 		*error = strdup(message ? message : "script failed");
 	}
 	char *output = strdup(run->output);
+	if (run->showing) *shown = strdup(run->shown);
 	lua_close(L);
 	free(run);
 	return output;
@@ -133,7 +166,7 @@ char *AGALuaSelfTest(void) {
 	// expect is the exact output, or with fails set a part of the error
 	static const struct { const char *name, *script, *expect; int fails; } checks[] = {
 		{"basics", "local t = {3, 1, 2} table.sort(t) print(table.concat(t, ','), math.floor(7 / 2), ('aga'):upper())", "1,2,3\t3\tAGA\n", 0},
-		{"aga API", "aga.log(aga.api)", "1\n", 0},
+		{"aga API", "aga.log(aga.api)", "2\n", 0},
 		{"no files or system", "print(io, os, require, package, ffi, debug)", "nil\tnil\tnil\tnil\tnil\tnil\n", 0},
 		{"no code loading", "print(load, loadstring, loadfile, dofile, string.dump)", "nil\tnil\tnil\tnil\tnil\n", 0},
 		{"errors are reported", "error('boom')", "boom", 1},

@@ -165,6 +165,11 @@ static UIImage *AGAGif(NSString *path) {
 	BOOL _editing;
 	NSArray *_before;
 	CGRect _box;
+	// the rest of a group being dragged, and where each one started
+	NSArray<NSMutableDictionary *> *_mates;
+	NSMutableArray<NSValue *> *_origins;
+	// picked in a list, so it moves without its group
+	BOOL _solo;
 }
 
 static BOOL AGAIsLabel(NSDictionary *element) {
@@ -628,6 +633,21 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	outline.lineWidth = 2;
 	[AGAColor(0x636366) setStroke];
 	[outline stroke];
+	// dashed boxes show what else a drag will move
+	for (NSDictionary *mate in [self matesOf:_selected]) {
+		if ([self flag:@"hidden" of:mate]) continue;
+		CGRect box = CGRectInset([self frameOf:mate], -4, -4);
+		UIBezierPath *dashed = [UIBezierPath bezierPath];
+		[dashed moveToPoint:[self corner:box.origin of:mate]];
+		[dashed addLineToPoint:[self corner:CGPointMake(CGRectGetMaxX(box), box.origin.y) of:mate]];
+		[dashed addLineToPoint:[self corner:CGPointMake(CGRectGetMaxX(box), CGRectGetMaxY(box)) of:mate]];
+		[dashed addLineToPoint:[self corner:CGPointMake(box.origin.x, CGRectGetMaxY(box)) of:mate]];
+		[dashed closePath];
+		CGFloat dashes[] = {6, 4};
+		[dashed setLineDash:dashes count:2 phase:0];
+		dashed.lineWidth = 1.5;
+		[dashed stroke];
+	}
 	// a locked layer shows its outline only
 	if ([self flag:@"locked" of:_selected]) return;
 	[self drawPoints];
@@ -657,6 +677,18 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	handle.lineCapStyle = kCGLineCapRound;
 	[AGAColor(AGA_CLOCK) setStroke];
 	[handle stroke];
+}
+
+#pragma mark - Group dragging
+
+// what moves along with this layer
+- (NSArray<NSMutableDictionary *> *)matesOf:(NSDictionary *)element {
+	NSDictionary *group = _solo ? nil : AGAGroupOf(_groups, element);
+	NSMutableArray *mates = [NSMutableArray array];
+	for (NSMutableDictionary *other in group ? AGAMembers(_elements, group) : @[]) {
+		if (other != element && ![self flag:@"locked" of:other]) [mates addObject:other];
+	}
+	return mates;
 }
 
 #pragma mark - Vector points
@@ -854,6 +886,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	_start = [touches.anyObject locationInView:self];
 	_dragging = NO;
 	_editing = NO;
+	_mates = nil;
 	NSInteger index, part;
 	if ([self hitPoint:_start anchor:&index part:&part]) {
 		_editing = YES;
@@ -890,8 +923,16 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		_selected = nil;
 		_stroke = [NSMutableArray arrayWithObject:[NSValue valueWithCGPoint:_start]];
 	} else if ([_tool isEqualToString:@"move"]) {
-		_selected = [self elementAt:_start];
-		if (_selected) _original = [self frameOf:_selected];
+		NSMutableDictionary *hit = [self elementAt:_start];
+		// touching another layer picks up its whole group again
+		if (hit != _selected) _solo = NO;
+		_selected = hit;
+		if (_selected) {
+			_original = [self frameOf:_selected];
+			_mates = [self matesOf:_selected];
+			_origins = [NSMutableArray array];
+			for (NSDictionary *mate in _mates) [_origins addObject:[NSValue valueWithCGRect:[self frameOf:mate]]];
+		}
 	}
 	[self setNeedsDisplay];
 }
@@ -918,6 +959,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 			if (AGALocksAspect(_selected)) frame.size.width = frame.size.height = MAX(frame.size.width, frame.size.height);
 		} else if (![self flag:@"locked" of:_selected]) {
 			frame = CGRectOffset(frame, dx, dy);
+			for (NSUInteger i = 0; i < _mates.count; i++) [self setFrame:CGRectOffset(_origins[i].CGRectValue, dx, dy) of:_mates[i]];
 		}
 		[self setFrame:frame of:_selected];
 	}
@@ -987,7 +1029,10 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 			[self setFrame:_box of:_selected];
 		}
 		_editing = NO;
-	} else if (_dragging && _selected && !_stroke) [self setFrame:_original of:_selected];
+	} else if (_dragging && _selected && !_stroke) {
+		[self setFrame:_original of:_selected];
+		for (NSUInteger i = 0; i < _mates.count; i++) [self setFrame:_origins[i].CGRectValue of:_mates[i]];
+	}
 	_dragging = NO;
 	_stroke = nil;
 	if (_placing) {
@@ -1084,6 +1129,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 - (void)setSelected:(NSMutableDictionary *)selected {
 	if (selected != _selected) _anchor = -1;
 	_selected = selected;
+	_solo = YES;
 	[self setNeedsDisplay];
 }
 

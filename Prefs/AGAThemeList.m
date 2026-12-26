@@ -53,6 +53,11 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 	if (canvas && (![canvas isKindOfClass:NSArray.class] || canvas.count != 2 || !AGASaneNumber(canvas[0], 4000) || !AGASaneNumber(canvas[1], 4000) || [canvas[0] doubleValue] < 100 || [canvas[1] doubleValue] < 100)) return @"Bad canvas size.";
 	id script = data[@"script"];
 	if (script && (![script isKindOfClass:NSString.class] || [script length] > 64 * 1024)) return @"The script is damaged or too long.";
+	id triggers = data[@"triggers"] ?: @{};
+	if (![triggers isKindOfClass:NSDictionary.class]) return @"The script triggers are damaged.";
+	for (NSString *key in triggers) {
+		if (!AGASaneNumber(triggers[key], 3600)) return @"The script triggers are damaged.";
+	}
 	id groups = data[@"groups"] ?: @[];
 	if (![groups isKindOfClass:NSArray.class]) return @"Group list is damaged.";
 	for (NSDictionary *group in groups) {

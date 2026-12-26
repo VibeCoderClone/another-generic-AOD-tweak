@@ -124,7 +124,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		[groups addObject:@[@"Layer", @[AGAAction(@"Bring forward", @"up"), AGAAction(@"Send backward", @"down"), AGAAction(@"Duplicate", @"copy"), AGAAction(@"Delete", @"delete")]]];
 		[groups addObject:@[@"", @[AGAAction(@"Show all layers", @"layers")]]];
 	}
-	[groups addObject:@[@"Script", @[AGAAction(@"Edit and run script", @"script")], @"Lua. It only runs from here for now, not on the AOD."]];
+	[groups addObject:@[@"Script", @[AGAAction(@"Edit and run script", @"script")], @"Lua. Runs from here, or by itself on the AOD with a trigger."]];
 	_groups = groups;
 	[self.tableView reloadData];
 }
@@ -382,7 +382,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
 	if (_tabs.selectedSegmentIndex) return nil;
-	return @"Hold and drag to reorder, drop under a group to add to it. Swipe left to delete, right to mask the layer below. Hold without moving for more. Tap a group to fold it.";
+	return @"Hold and drag to reorder, drag onto a group to add to it. Swipe left to delete, right to mask the layer below. Hold without moving for more. Tap a group to fold it.";
 }
 
 - (UIButton *)toggle:(NSString *)key of:(NSMutableDictionary *)element on:(NSString *)on off:(NSString *)off x:(CGFloat)x {
@@ -408,7 +408,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		NSUInteger count = AGAMembers(_canvas.elements, element).count;
 		BOOL folded = [element[@"collapsed"] boolValue];
 		cell.textLabel.text = element[@"name"];
-		cell.detailTextLabel.text = count ? [NSString stringWithFormat:@"%lu layer%@%@", (unsigned long)count, count == 1 ? @"" : @"s", folded ? @", folded" : @""] : @"Empty, drag a layer under it";
+		cell.detailTextLabel.text = count ? [NSString stringWithFormat:@"%lu layer%@%@", (unsigned long)count, count == 1 ? @"" : @"s", folded ? @", folded" : @""] : @"Empty, drag a layer onto it";
 		cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
 		cell.imageView.image = AGAMenuIcon(folded || !count ? @"folder" : @"folder-open");
 		cell.accessoryView = [self togglesFor:element];

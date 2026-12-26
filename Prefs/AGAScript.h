@@ -1,11 +1,13 @@
 #import <Foundation/Foundation.h>
 
-// Theme scripts. Only the editor's script page runs them for now.
+// Theme scripts, run from the editor's script page and by triggers on the AOD
 // A theme item is {name, data}, its script is the string data[@"script"]
 
 typedef NS_OPTIONS(NSUInteger, AGAPermission) {
 	AGAPermissionNone = 0,
 	AGAPermissionRun = 1 << 0,
+	// run by itself, from a trigger
+	AGAPermissionAuto = 1 << 1,
 	// add one bit for each API a script can be given
 };
 
@@ -16,3 +18,8 @@ void AGAScriptSetPermissions(NSDictionary *item, AGAPermission permissions);
 
 // what the script printed, or nil with the reason in *error
 NSString *AGAScriptRun(NSDictionary *item, NSString **error);
+// with aga.trigger and aga.count set. *shown is the aga.show() text, nil if not called
+NSString *AGAScriptRunEvent(NSDictionary *item, NSString *trigger, NSUInteger count, NSString **shown, NSString **error);
+
+// theme "triggers": once and tap are on or off, after and loop are seconds (0 is off)
+BOOL AGAScriptHasTriggers(NSDictionary *data);

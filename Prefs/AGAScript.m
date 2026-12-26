@@ -36,7 +36,19 @@ static NSString *agaString(const char *text) {
 	return @(text) ?: [NSString stringWithCString:text encoding:NSISOLatin1StringEncoding];
 }
 
+BOOL AGAScriptHasTriggers(NSDictionary *data) {
+	for (NSNumber *value in [data[@"triggers"] allValues]) {
+		if (value.doubleValue > 0) return YES;
+	}
+	return NO;
+}
+
 NSString *AGAScriptRun(NSDictionary *item, NSString **error) {
+	return AGAScriptRunEvent(item, @"run", 1, NULL, error);
+}
+
+NSString *AGAScriptRunEvent(NSDictionary *item, NSString *trigger, NSUInteger count, NSString **shown, NSString **error) {
+	if (shown) *shown = nil;
 	NSString *refused = nil;
 	if (![AGAGet(@"scripting", @NO) boolValue]) refused = @"Scripting is turned off in Settings.";
 	else if (!agaScriptOf(item)) refused = @"This theme has no script.";
@@ -46,8 +58,10 @@ NSString *AGAScriptRun(NSDictionary *item, NSString **error) {
 		return nil;
 	}
 	NSData *source = [agaScriptOf(item) dataUsingEncoding:NSUTF8StringEncoding];
-	char *failure = NULL;
-	char *output = AGALuaRun(source.bytes, source.length, &failure);
+	char *failure = NULL, *text = NULL;
+	char *output = AGALuaRunEvent(source.bytes, source.length, trigger.UTF8String, (unsigned)count, &text, &failure);
+	if (shown && text) *shown = agaString(text);
+	free(text);
 	NSString *printed = failure ? nil : agaString(output ?: "");
 	if (error) *error = failure ? agaString(failure) : nil;
 	free(output);

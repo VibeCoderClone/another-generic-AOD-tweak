@@ -76,6 +76,19 @@ void AGAMoveRow(NSMutableArray *elements, NSArray *groups, NSUInteger from, NSUI
 	if (item[@"type"]) {
 		NSDictionary *above = to ? rows[to - 1] : nil;
 		NSDictionary *below = to + 1 < rows.count ? rows[to + 1] : nil;
+		// dragged onto a group from below, which lands the layer just above its header
+		NSDictionary *onto = from > to && below && !below[@"type"] && ![below[@"uid"] isEqual:item[@"group"]] ? below : nil;
+		// dragged onto a folded one from above, which lands just below it
+		if (!onto && from < to && above && !above[@"type"] && [above[@"collapsed"] boolValue]) onto = above;
+		if (onto) {
+			[elements removeObjectIdenticalTo:item];
+			NSDictionary *front = AGAMembers(elements, onto).lastObject;
+			item[@"group"] = onto[@"uid"];
+			// an empty group takes the layer to where the group was listed
+			NSUInteger index = front ? [elements indexOfObjectIdenticalTo:front] + 1 : AGAInFrontOf(elements, rows, to + 2);
+			[elements insertObject:item atIndex:index];
+			return;
+		}
 		id joins = nil;
 		if (above && !above[@"type"]) {
 			// right under an open group header
