@@ -208,7 +208,7 @@ static void agaSetCap(float cap) {
 }
 @end
 
-static void agaTapped(void);
+static void agaTapped(NSString *reason);
 
 @interface AGAAODController : UIViewController
 - (void)setCovered:(BOOL)covered;
@@ -263,7 +263,7 @@ static void agaTapped(void);
 	AGALog(@"tick: offset=(%.0f, %.0f) brightness=%.2f", _canvas.transform.tx, _canvas.transform.ty, UIScreen.mainScreen.brightness);
 }
 - (void)tapped {
-	agaTapped();
+	agaTapped(@"tap");
 }
 - (void)setCovered:(BOOL)covered {
 	_canvas.hidden = covered;
@@ -431,14 +431,20 @@ static void agaRestoreAssistiveTouch(void) {
 
 #pragma mark - Quiet hours and low battery
 
+// minutes after midnight, the hour is stored under key and the minutes under key + "Minute"
+static NSInteger agaClockPref(NSString *key, NSInteger fallbackHour) {
+	NSNumber *hour = agaPref(key);
+	return (hour ? hour.integerValue : fallbackHour) * 60 + [agaPref([key stringByAppendingString:@"Minute"]) integerValue];
+}
+
 // why the AOD must stay off right now, nil if it may show
 static NSString *agaCutoffReason(void) {
 	if ([agaPref(@"quietHours") boolValue]) {
-		NSNumber *start = agaPref(@"quietStart"), *end = agaPref(@"quietEnd");
-		NSInteger from = start ? start.integerValue : 23, to = end ? end.integerValue : 7;
-		NSInteger hour = [NSCalendar.currentCalendar component:NSCalendarUnitHour fromDate:NSDate.date];
+		NSInteger from = agaClockPref(@"quietStart", 23), to = agaClockPref(@"quietEnd", 7);
+		NSDateComponents *time = [NSCalendar.currentCalendar components:NSCalendarUnitHour | NSCalendarUnitMinute fromDate:NSDate.date];
+		NSInteger now = time.hour * 60 + time.minute;
 		// the range may run past midnight, equal ends mean no quiet time
-		BOOL quiet = from <= to ? hour >= from && hour < to : hour >= from || hour < to;
+		BOOL quiet = from <= to ? now >= from && now < to : now >= from || now < to;
 		if (quiet) return @"quiet hours";
 	}
 	NSInteger cutoff = [agaPref(@"batteryCutoff") integerValue];
@@ -463,6 +469,7 @@ static NSTimer *agaPocketTimer;
 static NSUInteger agaSession; // tells a late sensor reading that its AOD is gone
 static NSUInteger agaSensorUsers;
 static BOOL agaSensorWasOn;
+static CFTimeInterval agaSensorReleased; // when the sensor was last switched off
 
 // powers the sensor just long enough to get one reading
 static void agaReadProximity(void (^done)(BOOL near)) {
@@ -476,7 +483,10 @@ static void agaReadProximity(void (^done)(BOOL near)) {
 		BOOL working = device.proximityMonitoringEnabled;
 		BOOL near = working && device.proximityState;
 		if (!working) AGAError(@"proximity monitoring could not be turned on");
-		if (--agaSensorUsers == 0) device.proximityMonitoringEnabled = agaSensorWasOn;
+		if (--agaSensorUsers == 0) {
+			device.proximityMonitoringEnabled = agaSensorWasOn;
+			agaSensorReleased = CACurrentMediaTime();
+		}
 		done(near);
 	});
 }
@@ -505,17 +515,28 @@ static void agaPocketCheck(void) {
 	});
 }
 
-// a tap from inside a pocket must not wake anything, even between two checks
-static void agaTapped(void) {
+// true when a blanked screen is down to the proximity sensor, not a real screen off.
+// iOS blanks the display by itself while the sensor is on and covered, and the
+// notification for it can arrive just after the sensor was switched off again
+static BOOL agaBlankedByPocket(void) {
+	if (![agaPref(@"pocketDetection") boolValue]) return NO;
+	return agaCovered || agaSensorUsers > 0 || CACurrentMediaTime() - agaSensorReleased < 1.5;
+}
+
+// a tap or the side button. From inside a pocket it must not wake anything, even
+// between two checks, and coming out of the pocket it brings the AOD back first
+static void agaTapped(NSString *reason) {
 	if (![agaPref(@"pocketDetection") boolValue]) {
-		agaHide(@"tap");
+		agaHide(reason);
 		return;
 	}
 	NSUInteger session = agaSession;
+	BOOL wasCovered = agaCovered;
 	agaReadProximity(^(BOOL near) {
 		if (session != agaSession) return;
 		if (near) agaSetCovered(YES);
-		else agaHide(@"tap");
+		else if (wasCovered) agaSetCovered(NO);
+		else agaHide(reason);
 	});
 }
 
@@ -601,6 +622,9 @@ static BOOL agaShow(void) {
 	agaWindow.hidden = NO;
 	AGALog(@"window up: scene=%@ level=%.0f", scene, agaWindow.windowLevel);
 
+	// lift any idle dim iOS already applied, so it isn't taken for the user's brightness
+	agaFakeActivity();
+
 	// "Dim screen" is how much to take off the current brightness
 	NSNumber *dim = agaPref(@"dim");
 	agaBrightness = agaGetBrightness();
@@ -658,6 +682,10 @@ static void agaDismiss(CFNotificationCenterRef center, void *observer, CFStringR
 	AGALog(@"screen blank notification, blanked=%llu", blanked);
 	if (!blanked) return;
 	dispatch_async(dispatch_get_main_queue(), ^{
+		if (agaWindow && agaBlankedByPocket()) {
+			AGALog(@"screen blanked by the proximity sensor, keeping the AOD");
+			return;
+		}
 		agaHide(@"screen blanked");
 	});
 }
@@ -726,13 +754,28 @@ static BOOL agaHandleAutoLock(id source) {
 	return agaShow();
 }
 
+// iOS dims the screen with a warning shortly before Auto-Lock runs out. That dim
+// fought with "Dim screen", and was read as the user's own brightness, so skip it
+// whenever the AOD is up or about to take over
+static BOOL agaSkipDimWarning(void) {
+	if (!enabled) return NO;
+	if (agaWindow) return YES;
+	return !agaCutoffReason() && ![[[%c(TUCallCenter) sharedInstance] currentCalls] count];
+}
+
 %hook SBIdleTimerPolicyAggregator
+- (void)idleTimerDidWarn:(id)timer {
+	if (!agaSkipDimWarning()) %orig;
+}
 - (void)idleTimerDidExpire:(id)timer {
 	if (!agaHandleAutoLock(self)) %orig;
 }
 %end
 
 %hook SBIdleTimerGlobalCoordinator
+- (void)idleTimerDidWarn:(id)timer {
+	if (!agaSkipDimWarning()) %orig;
+}
 - (void)idleTimerDidExpire:(id)timer {
 	if (!agaHandleAutoLock(self)) %orig;
 }
@@ -876,8 +919,9 @@ static void agaLogScreenshotState(void) {
 		%orig; // normal behaviour
 		return;
 	}
-	// second press wakes to the lock screen
-	if (agaWindow) agaHide(@"sleep button");
+	// second press wakes to the lock screen, or back to the AOD if the pocket had it blanked
+	if (agaWindow && agaCovered) agaTapped(@"sleep button");
+	else if (agaWindow) agaHide(@"sleep button");
 	else if (!agaShow()) {
 		AGALog(@"falling back to normal sleep");
 		%orig;
@@ -1014,7 +1058,7 @@ static void agaDumpMethod(NSString *className, NSString *selectorName) {
 	CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, agaDismiss, CFSTR("com.apple.springboard.hasBlankedScreen"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 	AGALog(@"loaded: iOS %@", NSProcessInfo.processInfo.operatingSystemVersionString);
 	// a missing class or method means that hook silently does nothing
-	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidExpire:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidExpire:"], @[@"SBHomeScreenViewController", @"viewDidAppear:"], @[@"SpringBoard", @"frontDisplayDidChange:"], @[@"SBScreenshotManager", @"saveScreenshotsWithCompletion:"], @[@"SBCombinationHardwareButton", @"screenshotGesture:"], @[@"SBCombinationHardwareButtonActions", @"performTakeScreenshotAction"], @[@"SpringBoard", @"takeScreenshot"], @[@"SpringBoard", @"takeScreenshotAndEdit:"]]) {
+	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidWarn:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidWarn:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidExpire:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidExpire:"], @[@"SBHomeScreenViewController", @"viewDidAppear:"], @[@"SpringBoard", @"frontDisplayDidChange:"], @[@"SBScreenshotManager", @"saveScreenshotsWithCompletion:"], @[@"SBCombinationHardwareButton", @"screenshotGesture:"], @[@"SBCombinationHardwareButtonActions", @"performTakeScreenshotAction"], @[@"SpringBoard", @"takeScreenshot"], @[@"SpringBoard", @"takeScreenshotAndEdit:"]]) {
 		// class_getInstanceMethod, unlike a message to the class, doesn't run +initialize this early
 		if (!class_getInstanceMethod(NSClassFromString(hook[0]), NSSelectorFromString(hook[1]))) AGAError(@"hook target missing: -[%@ %@]", hook[0], hook[1]);
 		else AGALog(@"hook target found: -[%@ %@]", hook[0], hook[1]);

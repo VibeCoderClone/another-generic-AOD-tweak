@@ -144,13 +144,13 @@
 	[self.view addSubview:_table];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
-	return 5;
+	return 4;
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-	return [@[@1, @7, @5, @1, @5][section] integerValue];
+	return [@[@1, @12, @1, @5][section] integerValue];
 }
 - (NSString *)headerForSection:(NSInteger)section {
-	return @[@"", @"Performance", @"Power saving", @"Experimental", @"Get help"][section];
+	return @[@"", @"Performance", @"Experimental", @"Get help"][section];
 }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
 	return section == 0 ? nil : [self headerForSection:section];
@@ -181,6 +181,33 @@
 - (void)toggled:(UISwitch *)toggle {
 	AGASet(toggle.accessibilityIdentifier, @(toggle.on));
 }
+// a boxed time on the right, tapping it opens the hour and minute wheels.
+// The hour is stored under key (as before), the minutes under key + "Minute"
+- (UITableViewCell *)timeCell:(NSString *)title key:(NSString *)key fallback:(int)hour {
+	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+	cell.selectionStyle = UITableViewCellSelectionStyleNone;
+	cell.textLabel.text = title;
+	UIDatePicker *picker = [UIDatePicker new];
+	picker.datePickerMode = UIDatePickerModeTime;
+	picker.preferredDatePickerStyle = UIDatePickerStyleCompact;
+	// a plain clock time, so keep time zones and daylight saving out of it
+	picker.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+	NSInteger minutes = [AGAGet(key, @(hour)) integerValue] * 60 + [AGAGet([key stringByAppendingString:@"Minute"], @0) integerValue];
+	picker.date = [NSDate dateWithTimeIntervalSince1970:minutes * 60];
+	picker.accessibilityLabel = title;
+	picker.accessibilityIdentifier = key;
+	[picker addTarget:self action:@selector(timeChanged:) forControlEvents:UIControlEventValueChanged];
+	[picker sizeToFit];
+	cell.accessoryView = picker;
+	return cell;
+}
+- (void)timeChanged:(UIDatePicker *)picker {
+	long total = (long)floor(picker.date.timeIntervalSince1970 / 60);
+	long minutes = ((total % 1440) + 1440) % 1440;
+	NSString *key = picker.accessibilityIdentifier;
+	AGASet(key, @(minutes / 60));
+	AGASet([key stringByAppendingString:@"Minute"], @(minutes % 60));
+}
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
 	if (path.section == 0) return [self switchCell:@"Enabled" subtitle:nil key:@"enabled" fallback:YES];
 	if (path.section == 1) {
@@ -197,19 +224,15 @@
 			case 3: return [self switchCell:@"Stop Face ID scanning" subtitle:@"When on AOD" key:@"disableFaceID" fallback:NO];
 			case 4: return [self switchCell:@"Hide AssistiveTouch" subtitle:@"When on AOD" key:@"hideAssistiveTouch" fallback:YES];
 			case 5: return [self switchCell:@"Anti Burn-in™" subtitle:nil key:@"antiBurnIn" fallback:NO];
-			default: return [[AGASliderCell alloc] initWithTitle:@"Dim screen" subtitle:nil key:@"dim" format:@"%d%%" min:0 max:100 fallback:20];
+			case 6: return [[AGASliderCell alloc] initWithTitle:@"Dim screen" subtitle:nil key:@"dim" format:@"%d%%" min:0 max:100 fallback:20];
+			case 7: return [self switchCell:@"Pocket detection" subtitle:@"Screen off when covered or face down" key:@"pocketDetection" fallback:NO];
+			case 8: return [[AGASliderCell alloc] initWithTitle:@"Low battery cutoff" subtitle:@"No AOD below this level, 0 is off" key:@"batteryCutoff" format:@"%d%%" min:0 max:100 fallback:0];
+			case 9: return [self switchCell:@"Quiet hours" subtitle:@"No AOD during these hours" key:@"quietHours" fallback:NO];
+			case 10: return [self timeCell:@"Quiet from" key:@"quietStart" fallback:23];
+			default: return [self timeCell:@"Quiet until" key:@"quietEnd" fallback:7];
 		}
 	}
 	if (path.section == 2) {
-		switch (path.row) {
-			case 0: return [self switchCell:@"Pocket detection" subtitle:@"Screen off when covered or face down" key:@"pocketDetection" fallback:NO];
-			case 1: return [[AGASliderCell alloc] initWithTitle:@"Low battery cutoff" subtitle:@"No AOD below this level, 0 is off" key:@"batteryCutoff" format:@"%d%%" min:0 max:100 fallback:0];
-			case 2: return [self switchCell:@"Quiet hours" subtitle:@"No AOD during these hours" key:@"quietHours" fallback:NO];
-			case 3: return [[AGASliderCell alloc] initWithTitle:@"Quiet from" subtitle:nil key:@"quietStart" format:@"%02d:00" min:0 max:23 fallback:23];
-			default: return [[AGASliderCell alloc] initWithTitle:@"Quiet until" subtitle:nil key:@"quietEnd" format:@"%02d:00" min:0 max:23 fallback:7];
-		}
-	}
-	if (path.section == 3) {
 		UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
 		cell.textLabel.text = @"Scripting (Lua)";
 		cell.detailTextLabel.text = @"Coming soon";
@@ -226,18 +249,18 @@
 	return cell;
 }
 - (BOOL)tableView:(UITableView *)table shouldHighlightRowAtIndexPath:(NSIndexPath *)path {
-	return path.section == 3 || (path.section == 4 && path.row < 4);
+	return path.section == 2 || (path.section == 3 && path.row < 4);
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
 	[table deselectRowAtIndexPath:path animated:YES];
-	if (path.section == 3) {
+	if (path.section == 2) {
 		AGAScriptingController *scripting = [AGAScriptingController new];
 		scripting.rootController = self.rootController;
 		scripting.parentController = self;
 		[self pushController:scripting];
 		return;
 	}
-	if (path.section != 4 || path.row > 3) return;
+	if (path.section != 3 || path.row > 3) return;
 	if (path.row == 3) {
 		[self confirmWipeLog];
 		return;
@@ -246,11 +269,12 @@
 	if (path.row == 1) {
 		struct utsname system;
 		uname(&system);
-		NSString *info = [NSString stringWithFormat:@"Device: %s\niOS: %@\nTweak: 0.1.1\nEnabled: %@\nLower Hz: %@\nLow Power Mode: %@\nAnti Burn-in: %@\nDim: %@%%\nScreen max: %ld Hz\nLower FPS: %@\nStop Face ID: %@\nHide AssistiveTouch: %@\nPocket detection: %@\nBattery cutoff: %@%%\nQuiet hours: %@ (%@:00 to %@:00)\n",
+		NSString *info = [NSString stringWithFormat:@"Device: %s\niOS: %@\nTweak: 0.1.1\nEnabled: %@\nLower Hz: %@\nLow Power Mode: %@\nAnti Burn-in: %@\nDim: %@%%\nScreen max: %ld Hz\nLower FPS: %@\nStop Face ID: %@\nHide AssistiveTouch: %@\nPocket detection: %@\nBattery cutoff: %@%%\nQuiet hours: %@ (%02d:%02d to %02d:%02d)\n",
 			system.machine, NSProcessInfo.processInfo.operatingSystemVersionString, AGAGet(@"enabled", @YES), AGAGet(@"lowerHz", @1),
 			AGAGet(@"lowPower", @NO), AGAGet(@"antiBurnIn", @NO), AGAGet(@"dim", @20), (long)UIScreen.mainScreen.maximumFramesPerSecond,
 			AGAGet(@"lowerFps", @60), AGAGet(@"disableFaceID", @NO), AGAGet(@"hideAssistiveTouch", @YES),
-			AGAGet(@"pocketDetection", @NO), AGAGet(@"batteryCutoff", @0), AGAGet(@"quietHours", @NO), AGAGet(@"quietStart", @23), AGAGet(@"quietEnd", @7)];
+			AGAGet(@"pocketDetection", @NO), AGAGet(@"batteryCutoff", @0), AGAGet(@"quietHours", @NO),
+			[AGAGet(@"quietStart", @23) intValue], [AGAGet(@"quietStartMinute", @0) intValue], [AGAGet(@"quietEnd", @7) intValue], [AGAGet(@"quietEndMinute", @0) intValue]];
 		NSString *file = [NSTemporaryDirectory() stringByAppendingPathComponent:@"agaodt_sysinfo.txt"];
 		[info writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
 		[self share:file from:source];
