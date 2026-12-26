@@ -42,8 +42,10 @@
 @implementation AGASliderCell {
 	UILabel *_value;
 	NSString *_key, *_format;
+	UIImageView *_icon;
+	NSLayoutConstraint *_gap;
 }
-- (instancetype)initWithTitle:(NSString *)title subtitle:(NSString *)subtitle key:(NSString *)key format:(NSString *)format min:(float)min max:(float)max fallback:(int)fallback {
+- (instancetype)initWithIcon:(UIImage *)icon title:(NSString *)title subtitle:(NSString *)subtitle key:(NSString *)key format:(NSString *)format min:(float)min max:(float)max fallback:(int)fallback {
 	if ((self = [super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil])) {
 		_key = key;
 		_format = format;
@@ -59,6 +61,7 @@
 			detail.text = subtitle;
 			detail.font = [UIFont systemFontOfSize:13];
 			detail.textColor = UIColor.secondaryLabelColor;
+			detail.numberOfLines = 0;
 			[names addArrangedSubview:detail];
 		}
 		_value = [UILabel new];
@@ -83,15 +86,28 @@
 		all.spacing = 4;
 		all.translatesAutoresizingMaskIntoConstraints = NO;
 		[self.contentView addSubview:all];
+		_icon = [[UIImageView alloc] initWithImage:icon];
+		_icon.translatesAutoresizingMaskIntoConstraints = NO;
+		[self.contentView addSubview:_icon];
+		_gap = [all.leadingAnchor constraintEqualToAnchor:_icon.trailingAnchor constant:16];
 		UILayoutGuide *margins = self.contentView.layoutMarginsGuide;
 		[NSLayoutConstraint activateConstraints:@[
-			[all.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+			[_icon.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+			[_icon.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+			_gap,
 			[all.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
 			[all.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:8],
 			[all.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-6],
 		]];
 	}
 	return self;
+}
+// line the text and separator up with the rows that use the built-in image view
+- (void)layoutSubviews {
+	CGFloat margin = self.contentView.directionalLayoutMargins.leading;
+	_gap.constant = margin;
+	self.separatorInset = UIEdgeInsetsMake(0, margin * 2 + 29, 0, 0);
+	[super layoutSubviews];
 }
 - (void)changed:(UISlider *)slider {
 	_value.text = [NSString stringWithFormat:_format, (int)lroundf(slider.value)];
@@ -143,11 +159,14 @@
 	label.text = [self headerForSection:section];
 	label.font = [UIFont systemFontOfSize:13];
 }
-- (UITableViewCell *)switchCell:(NSString *)title subtitle:(NSString *)subtitle key:(NSString *)key fallback:(BOOL)fallback {
+- (UITableViewCell *)switchCell:(NSString *)title icon:(UIImage *)icon subtitle:(NSString *)subtitle key:(NSString *)key fallback:(BOOL)fallback {
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
 	cell.selectionStyle = UITableViewCellSelectionStyleNone;
+	cell.imageView.image = icon;
 	cell.textLabel.text = title;
+	cell.textLabel.numberOfLines = 0;
 	cell.detailTextLabel.text = subtitle;
+	cell.detailTextLabel.numberOfLines = 0;
 	cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
 	cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
 	UISwitch *toggle = [UISwitch new];
@@ -163,9 +182,10 @@
 }
 // a boxed time on the right, tapping it opens the hour and minute wheels.
 // The hour is stored under key (as before), the minutes under key + "Minute"
-- (UITableViewCell *)timeCell:(NSString *)title key:(NSString *)key fallback:(int)hour {
+- (UITableViewCell *)timeCell:(NSString *)title icon:(UIImage *)icon key:(NSString *)key fallback:(int)hour {
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.selectionStyle = UITableViewCellSelectionStyleNone;
+	cell.imageView.image = icon;
 	cell.textLabel.text = title;
 	UIDatePicker *picker = [UIDatePicker new];
 	picker.datePickerMode = UIDatePickerModeTime;
@@ -196,31 +216,32 @@
 	AGASet([key stringByAppendingString:@"Minute"], @(minutes % 60));
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
-	if (path.section == 0) return [self switchCell:@"Enabled" subtitle:nil key:@"enabled" fallback:YES];
+	if (path.section == 0) return [self switchCell:@"Enabled" icon:AGATile(@"power", AGA_GREEN) subtitle:nil key:@"enabled" fallback:YES];
 	if (path.section == 1) {
 		switch (path.row) {
 			case 0: {
 				// a 60 Hz panel can't slow down, there this only limits how often it is redrawn
 				BOOL proMotion = UIScreen.mainScreen.maximumFramesPerSecond > 60;
-				return [[AGASliderCell alloc] initWithTitle:@"Lower Hz" subtitle:proMotion ? @"Cap on AOD, screen minimum applies" : @"Redraw cap, panel stays 60 Hz, 60 is off" key:@"lowerHz" format:@"%d Hz" min:1 max:proMotion ? 120 : 60 fallback:proMotion ? 1 : 60];
+				return [[AGASliderCell alloc] initWithIcon:AGATile(@"activity", AGA_BLUE_FILL) title:@"Lower Hz" subtitle:proMotion ? @"Cap on AOD, screen minimum applies" : @"Redraw cap, panel stays 60 Hz, 60 is off" key:@"lowerHz" format:@"%d Hz" min:1 max:proMotion ? 120 : 60 fallback:proMotion ? 1 : 60];
 			}
-			case 1: return [[AGASliderCell alloc] initWithTitle:@"Lower FPS" subtitle:@"Redraw limit on AOD, 60 is off" key:@"lowerFps" format:@"%d fps" min:1 max:60 fallback:60];
-			case 2: return [self switchCell:@"Turn on Low Power Mode" subtitle:@"When on AOD" key:@"lowPower" fallback:NO];
-			case 3: return [self switchCell:@"Stop Face ID scanning" subtitle:@"When on AOD" key:@"disableFaceID" fallback:NO];
-			case 4: return [self switchCell:@"Hide AssistiveTouch" subtitle:@"When on AOD" key:@"hideAssistiveTouch" fallback:YES];
-			case 5: return [self switchCell:@"Anti Burn-in™" subtitle:nil key:@"antiBurnIn" fallback:NO];
-			case 6: return [[AGASliderCell alloc] initWithTitle:@"Dim screen" subtitle:nil key:@"dim" format:@"%d%%" min:0 max:100 fallback:20];
-			case 7: return [self switchCell:@"Pocket detection" subtitle:@"Screen off when covered or face down" key:@"pocketDetection" fallback:NO];
-			case 8: return [[AGASliderCell alloc] initWithTitle:@"Low battery cutoff" subtitle:@"No AOD below this level, 0 is off" key:@"batteryCutoff" format:@"%d%%" min:0 max:100 fallback:0];
-			case 9: return [self switchCell:@"Quiet hours" subtitle:@"No AOD during these hours" key:@"quietHours" fallback:NO];
-			case 10: return [self timeCell:@"Quiet from" key:@"quietStart" fallback:23];
-			default: return [self timeCell:@"Quiet until" key:@"quietEnd" fallback:7];
+			case 1: return [[AGASliderCell alloc] initWithIcon:AGATile(@"film", AGA_BLUE_FILL) title:@"Lower FPS" subtitle:@"Redraw limit on AOD, 60 is off" key:@"lowerFps" format:@"%d fps" min:1 max:60 fallback:60];
+			case 2: return [self switchCell:@"Turn on Low Power Mode" icon:AGATile(@"zap", AGA_ORANGE) subtitle:@"When on AOD" key:@"lowPower" fallback:NO];
+			case 3: return [self switchCell:@"Stop Face ID scanning" icon:AGATile(@"scan-face", AGA_GREEN) subtitle:@"When on AOD" key:@"disableFaceID" fallback:NO];
+			case 4: return [self switchCell:@"Hide AssistiveTouch" icon:AGATile(@"circle-dot", AGA_GRAY) subtitle:@"When on AOD" key:@"hideAssistiveTouch" fallback:YES];
+			case 5: return [self switchCell:@"Anti Burn-in™" icon:AGATile(@"shield", AGA_RED) subtitle:nil key:@"antiBurnIn" fallback:NO];
+			case 6: return [[AGASliderCell alloc] initWithIcon:AGATile(@"sun-dim", AGA_ORANGE) title:@"Dim screen" subtitle:nil key:@"dim" format:@"%d%%" min:0 max:100 fallback:20];
+			case 7: return [self switchCell:@"Pocket detection" icon:AGATile(@"smartphone", AGA_PURPLE) subtitle:@"Screen off when covered or face down" key:@"pocketDetection" fallback:NO];
+			case 8: return [[AGASliderCell alloc] initWithIcon:AGATile(@"battery-low", AGA_PINK) title:@"Low battery cutoff" subtitle:@"No AOD below this level, 0 is off" key:@"batteryCutoff" format:@"%d%%" min:0 max:100 fallback:0];
+			case 9: return [self switchCell:@"Quiet hours" icon:AGATile(@"moon", AGA_PURPLE) subtitle:@"No AOD during these hours" key:@"quietHours" fallback:NO];
+			case 10: return [self timeCell:@"Quiet from" icon:AGATile(@"sunset", AGA_PURPLE) key:@"quietStart" fallback:23];
+			default: return [self timeCell:@"Quiet until" icon:AGATile(@"sunrise", AGA_PURPLE) key:@"quietEnd" fallback:7];
 		}
 	}
-	if (path.section == 2) return [self switchCell:@"Scripting (Lua)" subtitle:@"Themes don't run scripts yet" key:@"scripting" fallback:NO];
-	if (path.row == 4) return [self switchCell:@"Enable Logging" subtitle:@"Verbose, for bug reports" key:@"logging" fallback:NO];
+	if (path.section == 2) return [self switchCell:@"Scripting (Lua)" icon:AGATile(@"code", AGA_BLUE_FILL) subtitle:@"Themes don't run scripts yet" key:@"scripting" fallback:NO];
+	if (path.row == 4) return [self switchCell:@"Enable Logging" icon:AGATile(@"scroll-text", AGA_GRAY) subtitle:@"Verbose, for bug reports" key:@"logging" fallback:NO];
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.textLabel.text = @[@"Dump log", @"Dump sysinfo", @"View verbose log", @"Wipe log"][path.row];
+	cell.imageView.image = AGATile(@[@"share", @"cpu", @"file-text", @"trash-2"][path.row], path.row == 3 ? AGA_PINK : AGA_GRAY);
 	cell.textLabel.textColor = path.row == 3 ? UIColor.systemRedColor : UIColor.systemBlueColor;
 	cell.accessibilityTraits = UIAccessibilityTraitButton;
 	return cell;
