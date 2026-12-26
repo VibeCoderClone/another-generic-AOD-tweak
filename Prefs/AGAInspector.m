@@ -303,7 +303,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 - (UIButton *)toggle:(NSString *)key of:(NSMutableDictionary *)element on:(NSString *)on off:(NSString *)off x:(CGFloat)x {
 	UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
 	button.frame = CGRectMake(x, 0, 44, 44);
-	[button setImage:[UIImage systemImageNamed:[element[key] boolValue] ? on : off] forState:UIControlStateNormal];
+	[button setImage:AGAMenuIcon([element[key] boolValue] ? on : off) forState:UIControlStateNormal];
 	button.accessibilityLabel = key;
 	__weak AGACanvas *canvas = _canvas;
 	[button addAction:[UIAction actionWithHandler:^(UIAction *action) {
@@ -319,8 +319,8 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 	cell.textLabel.text = AGAName(element);
 	if (element == _canvas.selected) cell.textLabel.textColor = self.view.tintColor;
 	UIView *toggles = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 88, 44)];
-	[toggles addSubview:[self toggle:@"locked" of:element on:@"lock.fill" off:@"lock.open" x:0]];
-	[toggles addSubview:[self toggle:@"hidden" of:element on:@"eye.slash" off:@"eye" x:44]];
+	[toggles addSubview:[self toggle:@"locked" of:element on:@"lock" off:@"lock-open" x:0]];
+	[toggles addSubview:[self toggle:@"hidden" of:element on:@"eye-off" off:@"eye" x:44]];
 	cell.accessoryView = toggles;
 	return cell;
 }

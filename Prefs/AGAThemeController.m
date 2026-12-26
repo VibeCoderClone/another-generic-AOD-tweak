@@ -81,12 +81,9 @@
 	_toolbar.layer.shadowOffset = CGSizeMake(0, 8);
 	UIView *grip = [[UIView alloc] initWithFrame:CGRectMake(4, 8, 20, 44)];
 	grip.accessibilityLabel = @"Drag to move toolbar";
-	for (int i = 0; i < 3; i++) {
-		UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(8, 13 + i * 7, 4, 4)];
-		dot.backgroundColor = AGAColor(0x8e8e93);
-		dot.layer.cornerRadius = 2;
-		[grip addSubview:dot];
-	}
+	UIImageView *dots = [[UIImageView alloc] initWithImage:AGAIcon(@"grip-vertical", 20, AGAColor(0x8e8e93), 2)];
+	dots.center = CGPointMake(10, 22);
+	[grip addSubview:dots];
 	[grip addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragToolbar:)]];
 	[_toolbar addSubview:grip];
 	_tools = [NSMutableArray array];
@@ -123,7 +120,7 @@
 }
 
 static NSArray<NSArray *> *AGAShapeChoices(void) {
-	return @[@[@"rect", @"Rectangle", @"rectangle"], @[@"square", @"Square", @"square"], @[@"circle", @"Circle", @"circle"], @[@"star", @"Star", @"star"]];
+	return @[@[@"rect", @"Rectangle", @"rectangle-horizontal"], @[@"square", @"Square", @"square"], @[@"circle", @"Circle", @"circle"], @[@"star", @"Star", @"star"]];
 }
 
 // holding the Shape or Pen button lists its variants, a tap still just picks the tool
@@ -135,8 +132,8 @@ static NSArray<NSArray *> *AGAShapeChoices(void) {
 		if (!shape && ![button.accessibilityIdentifier isEqualToString:@"pen"]) continue;
 		NSMutableArray *actions = [NSMutableArray array];
 		__weak UIButton *weakButton = button;
-		for (NSArray *choice in shape ? AGAShapeChoices() : @[@[@"pencil", @"Pencil", @"pencil"], @[@"vector", @"Vector pen", @"point.topleft.down.curvedto.point.bottomright.up"]]) {
-			UIAction *action = [UIAction actionWithTitle:choice[1] image:[UIImage systemImageNamed:choice[2]] identifier:nil handler:^(UIAction *ignored) {
+		for (NSArray *choice in shape ? AGAShapeChoices() : @[@[@"pencil", @"Pencil", @"pencil"], @[@"vector", @"Vector pen", @"spline"]]) {
+			UIAction *action = [UIAction actionWithTitle:choice[1] image:AGAMenuIcon(choice[2]) identifier:nil handler:^(UIAction *ignored) {
 				[weakSelf choose:choice[0] shape:shape from:weakButton];
 			}];
 			action.state = [choice[0] isEqual:shape ? canvas.shape : canvas.pen] ? UIMenuElementStateOn : UIMenuElementStateOff;

@@ -382,6 +382,39 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 }
 @end
 
+#pragma mark - Peek
+
+// the large preview that pops up while a theme is held
+@interface AGAPeek : UIViewController
+- (instancetype)initWithTheme:(NSDictionary *)data;
+@end
+
+@implementation AGAPeek {
+	AGACanvas *_canvas;
+}
+- (instancetype)initWithTheme:(NSDictionary *)data {
+	if ((self = [super init])) {
+		CGSize screen = UIScreen.mainScreen.bounds.size;
+		self.preferredContentSize = CGSizeMake(screen.width * 0.7, screen.height * 0.7);
+		_canvas = [[AGACanvas alloc] initWithFrame:UIScreen.mainScreen.bounds theme:data];
+		_canvas.userInteractionEnabled = NO;
+	}
+	return self;
+}
+- (void)viewDidLoad {
+	[super viewDidLoad];
+	self.view.backgroundColor = UIColor.blackColor;
+	[self.view addSubview:_canvas];
+}
+- (void)viewDidLayoutSubviews {
+	[super viewDidLayoutSubviews];
+	CGSize area = self.view.bounds.size;
+	CGFloat scale = MIN(area.width / _canvas.bounds.size.width, area.height / _canvas.bounds.size.height);
+	_canvas.transform = CGAffineTransformMakeScale(scale, scale);
+	_canvas.center = CGPointMake(area.width / 2, area.height / 2);
+}
+@end
+
 #pragma mark - Cell
 
 static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
@@ -441,11 +474,12 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 	self.navigationItem.title = @"";
 	self.navigationItem.backButtonTitle = @"Back";
 	// no action of its own, so touching + opens the menu
-	UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:nil action:nil];
+	UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithImage:AGAMenuIcon(@"plus") style:UIBarButtonItemStylePlain target:nil action:nil];
+	add.accessibilityLabel = @"Add theme";
 	__weak __typeof__(self) weakSelf = self;
 	add.menu = [UIMenu menuWithChildren:@[
-		[UIAction actionWithTitle:@"Create" image:[UIImage systemImageNamed:@"plus.square"] identifier:nil handler:^(UIAction *action) { [weakSelf create]; }],
-		[UIAction actionWithTitle:@"Import" image:[UIImage systemImageNamed:@"square.and.arrow.down"] identifier:nil handler:^(UIAction *action) { [weakSelf pickTheme]; }],
+		[UIAction actionWithTitle:@"Create" image:AGAMenuIcon(@"square-plus") identifier:nil handler:^(UIAction *action) { [weakSelf create]; }],
+		[UIAction actionWithTitle:@"Import" image:AGAMenuIcon(@"download") identifier:nil handler:^(UIAction *action) { [weakSelf pickTheme]; }],
 	]];
 	self.navigationItem.rightBarButtonItem = add;
 
@@ -544,7 +578,9 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
 	[table deselectRowAtIndexPath:path animated:YES];
-	NSDictionary *theme = AGAThemes()[path.row];
+	[self open:AGAThemes()[path.row]];
+}
+- (void)open:(NSDictionary *)theme {
 	if (AGAThemeError(theme)) return;
 	AGAPreview *preview = [AGAPreview new];
 	preview.item = theme;
@@ -562,23 +598,45 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 	}
 	[self reload];
 }
-// hold a theme for its menu
+- (void)apply:(NSDictionary *)theme {
+	AGALog(@"applying theme %@ from menu", theme[@"id"]);
+	AGASet(@"theme", theme[@"data"]);
+	AGASet(@"activeTheme", theme[@"id"]);
+	[self reload];
+}
+// hold a theme (3D Touch / long press) for a preview and a drop down menu
 - (UIContextMenuConfiguration *)tableView:(UITableView *)table contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)path point:(CGPoint)point {
 	NSDictionary *theme = AGAThemes()[path.row];
 	__weak __typeof__(self) weakSelf = self;
 	__weak UITableView *weakTable = table;
-	return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^(NSArray<UIMenuElement *> *suggested) {
+	UIContextMenuContentPreviewProvider peek = AGAThemeError(theme) ? nil : ^UIViewController *{
+		return [[AGAPeek alloc] initWithTheme:theme[@"data"]];
+	};
+	return [UIContextMenuConfiguration configurationWithIdentifier:theme[@"id"] previewProvider:peek actionProvider:^(NSArray<UIMenuElement *> *suggested) {
 		NSMutableArray *actions = [NSMutableArray array];
 		if (!AGAThemeError(theme)) {
-			[actions addObject:[UIAction actionWithTitle:@"Edit" image:[UIImage systemImageNamed:@"pencil"] identifier:nil handler:^(UIAction *action) { [weakSelf edit:theme]; }]];
-			[actions addObject:[UIAction actionWithTitle:@"Export" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *action) {
+			[actions addObject:[UIAction actionWithTitle:@"Apply" image:AGAMenuIcon(@"check") identifier:nil handler:^(UIAction *action) { [weakSelf apply:theme]; }]];
+			[actions addObject:[UIAction actionWithTitle:@"Edit" image:AGAMenuIcon(@"pencil") identifier:nil handler:^(UIAction *action) { [weakSelf edit:theme]; }]];
+			[actions addObject:[UIAction actionWithTitle:@"Export" image:AGAMenuIcon(@"share") identifier:nil handler:^(UIAction *action) {
 				[weakSelf export:theme from:[weakTable cellForRowAtIndexPath:path] ?: weakTable];
 			}]];
 		}
-		UIAction *remove = [UIAction actionWithTitle:@"Delete" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *action) { [weakSelf remove:theme]; }];
+		UIAction *remove = [UIAction actionWithTitle:@"Delete" image:AGAMenuIcon(@"trash-2") identifier:nil handler:^(UIAction *action) { [weakSelf remove:theme]; }];
 		remove.attributes = UIMenuElementAttributesDestructive;
 		[actions addObject:remove];
 		return [UIMenu menuWithChildren:actions];
+	}];
+}
+// tapping the preview opens the theme
+- (void)tableView:(UITableView *)table willPerformPreviewActionForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionCommitAnimating>)animator {
+	NSString *identifier = (NSString *)configuration.identifier;
+	__weak __typeof__(self) weakSelf = self;
+	[animator addCompletion:^{
+		for (NSDictionary *theme in AGAThemes()) {
+			if (![theme[@"id"] isEqual:identifier]) continue;
+			[weakSelf open:theme];
+			break;
+		}
 	}];
 }
 // swipe a theme to edit, export or delete it

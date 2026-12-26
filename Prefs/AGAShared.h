@@ -26,7 +26,9 @@
 id AGAGet(NSString *key, id fallback);
 void AGASet(NSString *key, id value);
 UIColor *AGAColor(uint32_t rgb);
-// Icons from the design, drawn on its 24x24 grid
+// Lucide icons, drawn on their 24x24 grid
 UIImage *AGAIcon(NSString *name, CGFloat size, UIColor *color, CGFloat stroke);
+// the same, tinted by whatever shows it (menus, bar and row buttons)
+UIImage *AGAMenuIcon(NSString *name);
 // Light icon on a 29pt rounded tile
 UIImage *AGATile(NSString *name, uint32_t rgb);

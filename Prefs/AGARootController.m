@@ -3,7 +3,6 @@
 #import "AGALog.h"
 #import "AGAShared.h"
 #import "AGAThemeList.h"
-#import "AGALua.h"
 
 #pragma mark - Banner
 
@@ -72,8 +71,7 @@
 		slider.maximumValue = max;
 		slider.value = [AGAGet(key, @(fallback)) intValue];
 		slider.accessibilityLabel = title;
-		slider.minimumTrackTintColor = AGAColor(AGA_BLUE_FILL);
-		slider.thumbTintColor = AGAColor(AGA_CLOCK);
+		slider.minimumTrackTintColor = UIColor.systemBlueColor;
 		[slider addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
 		[slider addTarget:self action:@selector(save:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
 		_value.text = [NSString stringWithFormat:_format, (int)slider.value];
@@ -104,76 +102,6 @@
 }
 @end
 
-#pragma mark - Scripting page
-
-// a place to try Lua. Themes don't run scripts yet
-@interface AGAScriptingController : AGAPage
-@end
-
-@implementation AGAScriptingController {
-	UITextView *_source, *_output;
-}
-- (UITextView *)textView:(BOOL)editable {
-	UITextView *view = [UITextView new];
-	view.editable = editable;
-	view.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular];
-	view.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
-	view.layer.cornerRadius = 10;
-	view.autocorrectionType = UITextAutocorrectionTypeNo;
-	view.autocapitalizationType = UITextAutocapitalizationTypeNone;
-	view.smartQuotesType = UITextSmartQuotesTypeNo;
-	view.smartDashesType = UITextSmartDashesTypeNo;
-	view.translatesAutoresizingMaskIntoConstraints = NO;
-	[self.view addSubview:view];
-	return view;
-}
-- (void)viewDidLoad {
-	[super viewDidLoad];
-	self.title = @"Scripting (Lua)";
-	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Run" style:UIBarButtonItemStyleDone target:self action:@selector(run)];
-	_source = [self textView:YES];
-	_source.text = AGAGet(@"script", @"print(\"Hello from LuaJIT, API \" .. aga.api)");
-	_source.accessibilityLabel = @"Script";
-	_output = [self textView:NO];
-	_output.accessibilityLabel = @"Output";
-	UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
-	[NSLayoutConstraint activateConstraints:@[
-		[_source.topAnchor constraintEqualToAnchor:safe.topAnchor constant:12],
-		[_source.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
-		[_source.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
-		[_output.topAnchor constraintEqualToAnchor:_source.bottomAnchor constant:12],
-		[_output.leadingAnchor constraintEqualToAnchor:_source.leadingAnchor],
-		[_output.trailingAnchor constraintEqualToAnchor:_source.trailingAnchor],
-		[_output.heightAnchor constraintEqualToAnchor:_source.heightAnchor multiplier:0.5],
-		// stays above the keyboard
-		[_output.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-12],
-	]];
-}
-- (void)viewWillDisappear:(BOOL)animated {
-	[super viewWillDisappear:animated];
-	AGASet(@"script", _source.text);
-}
-- (void)run {
-	AGASet(@"script", _source.text);
-	NSData *source = [_source.text dataUsingEncoding:NSUTF8StringEncoding];
-	self.navigationItem.rightBarButtonItem.enabled = NO;
-	// off the main thread, so a slow script doesn't freeze the page
-	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-		char *error = NULL;
-		char *printed = AGALuaRun(source.bytes, source.length, &error);
-		// a script may print bytes that aren't UTF-8, Latin-1 always decodes
-		NSString *text = [NSString stringWithUTF8String:printed] ?: [NSString stringWithCString:printed encoding:NSISOLatin1StringEncoding];
-		if (error) text = [text stringByAppendingFormat:@"Error: %s", error];
-		free(printed);
-		free(error);
-		dispatch_async(dispatch_get_main_queue(), ^{
-			self->_output.text = text;
-			self.navigationItem.rightBarButtonItem.enabled = YES;
-		});
-	});
-}
-@end
-
 #pragma mark - Settings page
 
 @interface AGASettingsController : AGAPage <UITableViewDataSource, UITableViewDelegate>
@@ -190,6 +118,12 @@
 	_table.dataSource = self;
 	_table.delegate = self;
 	[self.view addSubview:_table];
+	// brighter than the muted palette the other pages use
+	self.view.tintColor = UIColor.systemBlueColor;
+}
+- (void)viewWillAppear:(BOOL)animated {
+	[super viewWillAppear:animated];
+	self.navigationController.navigationBar.tintColor = UIColor.systemBlueColor;
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
 	return 4;
@@ -220,8 +154,6 @@
 	toggle.on = [AGAGet(key, @(fallback)) boolValue];
 	toggle.accessibilityLabel = title;
 	toggle.accessibilityIdentifier = key;
-	toggle.onTintColor = AGAColor(AGA_GREEN);
-	toggle.thumbTintColor = AGAColor(AGA_TEXT);
 	[toggle addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
 	cell.accessoryView = toggle;
 	return cell;
@@ -245,8 +177,15 @@
 	picker.accessibilityLabel = title;
 	picker.accessibilityIdentifier = key;
 	[picker addTarget:self action:@selector(timeChanged:) forControlEvents:UIControlEventValueChanged];
-	[picker sizeToFit];
-	cell.accessoryView = picker;
+	// an accessory view sized with sizeToFit leaves the time box well short of the right edge,
+	// so pin it to the edge and align the box inside the picker to that side too
+	picker.contentHorizontalAlignment = UIControlContentHorizontalAlignmentTrailing;
+	picker.translatesAutoresizingMaskIntoConstraints = NO;
+	[cell.contentView addSubview:picker];
+	[NSLayoutConstraint activateConstraints:@[
+		[picker.trailingAnchor constraintEqualToAnchor:cell.contentView.layoutMarginsGuide.trailingAnchor],
+		[picker.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
+	]];
 	return cell;
 }
 - (void)timeChanged:(UIDatePicker *)picker {
@@ -278,34 +217,19 @@
 			default: return [self timeCell:@"Quiet until" key:@"quietEnd" fallback:7];
 		}
 	}
-	if (path.section == 2) {
-		UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-		cell.textLabel.text = @"Scripting (Lua)";
-		cell.detailTextLabel.text = @"Try LuaJIT scripts";
-		cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
-		cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-		cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-		return cell;
-	}
+	if (path.section == 2) return [self switchCell:@"Scripting (Lua)" subtitle:@"Themes don't run scripts yet" key:@"scripting" fallback:NO];
 	if (path.row == 4) return [self switchCell:@"Enable Logging" subtitle:@"Verbose, for bug reports" key:@"logging" fallback:NO];
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.textLabel.text = @[@"Dump log", @"Dump sysinfo", @"View verbose log", @"Wipe log"][path.row];
-	cell.textLabel.textColor = path.row == 3 ? UIColor.systemRedColor : AGAColor(AGA_BLUE);
+	cell.textLabel.textColor = path.row == 3 ? UIColor.systemRedColor : UIColor.systemBlueColor;
 	cell.accessibilityTraits = UIAccessibilityTraitButton;
 	return cell;
 }
 - (BOOL)tableView:(UITableView *)table shouldHighlightRowAtIndexPath:(NSIndexPath *)path {
-	return path.section == 2 || (path.section == 3 && path.row < 4);
+	return path.section == 3 && path.row < 4;
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
 	[table deselectRowAtIndexPath:path animated:YES];
-	if (path.section == 2) {
-		AGAScriptingController *scripting = [AGAScriptingController new];
-		scripting.rootController = self.rootController;
-		scripting.parentController = self;
-		[self pushController:scripting];
-		return;
-	}
 	if (path.section != 3 || path.row > 3) return;
 	if (path.row == 3) {
 		[self confirmWipeLog];
