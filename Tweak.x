@@ -66,7 +66,10 @@ static void agaHide(NSString *reason);
 static BOOL agaCovered; // blanked because something is over the proximity sensor
 
 // seconds without input on the lock screen before the AOD comes back
-static const CFTimeInterval agaIdleDelay = 10;
+static CFTimeInterval agaIdleDelay(void) {
+	NSNumber *seconds = agaPref(@"returnAfter");
+	return seconds ? MAX(5, seconds.doubleValue) : 10;
+}
 static CFTimeInterval agaLastActivity;
 static __weak UIViewController *agaPowerDown;
 
@@ -667,11 +670,11 @@ static void agaWatch(void) {
 		agaLastActivity = now;
 		return;
 	}
-	if (now - agaLastActivity < agaIdleDelay) return;
+	if (now - agaLastActivity < agaIdleDelay()) return;
 	// one attempt per delay, whether or not it works
 	agaLastActivity = now;
 	if (agaPowerDown.view.window || [UIApplication.sharedApplication _accessibilityFrontMostApplication] || agaCameraVisible(agaCoverSheet())) return;
-	AGALog(@"lock screen idle for %.0f s, going back to the AOD", agaIdleDelay);
+	AGALog(@"lock screen idle for %.0f s, going back to the AOD", agaIdleDelay());
 	agaShow();
 }
 

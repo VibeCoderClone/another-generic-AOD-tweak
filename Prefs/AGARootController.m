@@ -158,7 +158,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	return 4;
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-	return [@[@1, @12, @1, @5][section] integerValue];
+	return [@[@2, @12, @1, @5][section] integerValue];
 }
 - (NSString *)headerForSection:(NSInteger)section {
 	return @[@"", @"Performance", @"Experimental", @"Get help"][section];
@@ -231,6 +231,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	AGASet([key stringByAppendingString:@"Minute"], @(minutes % 60));
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+	if (path.section == 0 && path.row == 1) return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"moon") title:@"Return to AOD after" subtitle:@"Idle time on the lock screen" key:@"returnAfter" format:@"%d s" min:5 max:300 fallback:10];
 	if (path.section == 0) return [self switchCell:@"Enabled" icon:AGARowIcon(@"power") subtitle:nil key:@"enabled" fallback:YES];
 	if (path.section == 1) {
 		switch (path.row) {
@@ -401,7 +402,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	[_table layoutIfNeeded];
 	CGFloat width = _table.bounds.size.width;
 	CGFloat needed = [_credits systemLayoutSizeFittingSize:CGSizeMake(MIN(width - 32, 292), 0)].height + 36;
-	CGFloat above = CGRectGetMaxY([_table rectForSection:0]);
+	CGFloat above = CGRectGetMaxY([_table rectForSection:1]);
 	CGFloat visible = _table.bounds.size.height - _table.adjustedContentInset.top - _table.adjustedContentInset.bottom;
 	CGRect frame = CGRectMake(0, 0, width, MAX(needed, visible - above));
 	if (!CGSizeEqualToSize(frame.size, _footer.frame.size) || !_table.tableFooterView) {
@@ -409,34 +410,44 @@ static UIImage *AGARowIcon(NSString *name) {
 		_table.tableFooterView = _footer;
 	}
 }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
+	return 2;
+}
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
 	return 2;
 }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
-	return @"idk";
+	return section ? nil : @"idk";
 }
 - (void)tableView:(UITableView *)table willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
 	// keep the text lowercase
 	UILabel *label = ((UITableViewHeaderFooterView *)view).textLabel;
-	label.text = @"idk";
+	label.text = section ? nil : @"idk";
 	label.font = [UIFont systemFontOfSize:13];
 }
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
-	return 35;
+	return section ? 18 : 35;
 }
 - (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)section {
 	return CGFLOAT_MIN;
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-	cell.textLabel.text = path.row == 0 ? @"Theme" : @"Settings";
-	cell.imageView.image = path.row == 0 ? AGATile(@"brush", AGA_PURPLE) : AGATile(@"sliders", AGA_GRAY);
+	if (path.section) {
+		cell.textLabel.text = path.row == 0 ? @"What’s new" : @"Credits";
+		cell.imageView.image = path.row == 0 ? AGATile(@"zap", AGA_ORANGE) : AGATile(@"code", AGA_GREEN);
+	} else {
+		cell.textLabel.text = path.row == 0 ? @"Theme" : @"Settings";
+		cell.imageView.image = path.row == 0 ? AGATile(@"brush", AGA_PURPLE) : AGATile(@"sliders", AGA_GRAY);
+	}
 	cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 	return cell;
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
 	[table deselectRowAtIndexPath:path animated:YES];
-	if (path.row == 0) {
+	if (path.section) {
+		[self showText:path.row];
+	} else if (path.row == 0) {
 		AGAThemeList *themes = [AGAThemeList new];
 		themes.rootController = self.rootController;
 		themes.parentController = self;
@@ -448,5 +459,18 @@ static UIImage *AGARowIcon(NSString *name) {
 		settings.parentController = self;
 		[self pushController:settings];
 	}
+}
+- (void)showText:(NSInteger)row {
+	AGAPage *page = [AGAPage new];
+	page.title = row == 0 ? @"What’s new" : @"Credits";
+	UITextView *text = [UITextView new];
+	text.editable = NO;
+	text.font = [UIFont systemFontOfSize:16];
+	text.textContainerInset = UIEdgeInsetsMake(16, 12, 16, 12);
+	text.text = row == 0
+		? @"• Adjustable return to AOD delay\n• View tab in Layers (empty for now)\n• Selectable vector points\n• Masks survive reordering\n• Hold a layer for its menu\n• iPad themes\n• Pinch zoom follows your fingers\n• Better transparency and layer previews"
+		: @"Developed by " AGA_DEVELOPER "\nDesigned by " AGA_DESIGNER "\n\nIcons: Lucide\nScripting engine: LuaJIT";
+	page.view = text;
+	[self.navigationController pushViewController:page animated:YES];
 }
 @end

@@ -301,6 +301,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 @implementation AGALayers {
 	AGACanvas *_canvas;
 	void (^_picked)(void);
+	UISegmentedControl *_tabs;
 }
 
 + (void)presentFrom:(UIViewController *)parent canvas:(AGACanvas *)canvas picked:(void (^)(void))picked {
@@ -313,6 +314,13 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	self.title = @"Layers";
+	_tabs = [[UISegmentedControl alloc] initWithItems:@[@"Layers", @"View"]];
+	_tabs.selectedSegmentIndex = 0;
+	__weak __typeof__(self) tabOwner = self;
+	[_tabs addAction:[UIAction actionWithHandler:^(UIAction *action) {
+		[tabOwner.tableView reloadData];
+	}] forControlEvents:UIControlEventValueChanged];
+	self.navigationItem.titleView = _tabs;
 	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
 	self.tableView.dragDelegate = self;
 	self.tableView.dragInteractionEnabled = YES;
@@ -342,10 +350,12 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 }
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-	return _canvas.elements.count;
+	// the View tab is empty for now
+	return _tabs.selectedSegmentIndex ? 0 : _canvas.elements.count;
 }
 
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
+	if (_tabs.selectedSegmentIndex) return nil;
 	return @"Hold and drag to reorder. Swipe left to delete, right to mask the layer below. Hold without moving for more.";
 }
 
