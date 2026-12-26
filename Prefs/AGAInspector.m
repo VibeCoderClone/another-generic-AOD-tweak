@@ -47,7 +47,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 
 - (NSString *)nameOf:(NSDictionary *)element {
 	NSDictionary *names = @{@"time": @"Clock", @"date": @"Date", @"shape": @"Shape", @"pen": @"Drawing", @"text": @"Text", @"picture": @"Photo"};
-	NSString *name = element[@"widget"] ? @"Widget" : ([element[@"kind"] isEqual:@"video"] ? @"Video" : ([element[@"kind"] isEqual:@"gif"] ? @"GIF" : names[element[@"type"]]));
+	NSString *name = [element[@"kind"] isEqual:@"video"] ? @"Video" : ([element[@"kind"] isEqual:@"gif"] ? @"GIF" : names[element[@"type"]]);
 	return [element[@"type"] isEqual:@"text"] ? [NSString stringWithFormat:@"%@: %@", name, element[@"text"]] : name;
 }
 
@@ -65,7 +65,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 			[layers addObject:@{@"title": title, @"element": layer}];
 		}
 		[groups addObject:@[@"Tap one to edit it", layers]];
-		[groups addObject:@[@"Canvas", @[AGAAction(@"Reset clock, date and widgets", @"reset")]]];
+		[groups addObject:@[@"Canvas", @[AGAAction(@"Reset clock and date", @"reset")]]];
 	} else {
 		self.title = [self nameOf:element];
 		[groups addObject:@[@"Position", @[AGANumber(@"X", @"x", -1000, 2000, 1), AGANumber(@"Y", @"y", -1000, 2000, 1)]]];

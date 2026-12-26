@@ -27,10 +27,6 @@ static void notificationCallback(CFNotificationCenterRef center, void *observer,
 		enabled, agaPref(@"lowerHz"), agaPref(@"lowPower"), agaPref(@"antiBurnIn"), agaPref(@"dim"), agaPref(@"activeTheme"));
 }
 
-@interface SBIconView : UIView
-- (id)icon;
-@end
-
 @interface SBLockScreenManager : NSObject
 + (instancetype)sharedInstance;
 - (BOOL)isUILocked;
@@ -40,9 +36,6 @@ static void notificationCallback(CFNotificationCenterRef center, void *observer,
 @interface UIApplication (AGA)
 - (id)_accessibilityFrontMostApplication;
 - (id)screenshotManager;
-@end
-
-@interface SBHomeScreenViewController : UIViewController
 @end
 
 @interface SBCoverSheetPresentationManager : NSObject
@@ -66,60 +59,6 @@ static void notificationCallback(CFNotificationCenterRef center, void *observer,
 - (void)noteScreenDidTurnOff;
 - (void)noteScreenWillTurnOn;
 @end
-
-static __weak UIViewController *agaHome;
-static NSUInteger agaRequest;
-
-static void agaFindWidgets(UIView *view, NSMutableArray *frames) {
-	if ([view isKindOfClass:NSClassFromString(@"SBIconView")] && [NSStringFromClass([[(SBIconView *)view icon] class]) containsString:@"Widget"]) {
-		CGRect frame = [view convertRect:view.bounds toView:nil];
-		// only the page on screen
-		if (!view.hidden && CGRectContainsRect(CGRectInset(UIScreen.mainScreen.bounds, -1, -1), frame)) [frames addObject:NSStringFromCGRect(frame)];
-		return;
-	}
-	for (UIView *child in view.subviews) agaFindWidgets(child, frames);
-}
-
-static void agaCapture(void) {
-	if (!enabled || !agaHome) {
-		AGALog(@"capture skipped: enabled=%d home=%@", enabled, agaHome);
-		return;
-	}
-	if ([UIApplication.sharedApplication _accessibilityFrontMostApplication]) {
-		AGALog(@"capture skipped: an app is in front");
-		return;
-	}
-	if ([[%c(SBLockScreenManager) sharedInstance] isUILocked]) {
-		AGALog(@"capture skipped: locked");
-		return;
-	}
-
-	// returns a +1 object
-	void *(*screenImage)(void) = (void *(*)(void))dlsym(RTLD_DEFAULT, "_UICreateScreenUIImage");
-	if (!screenImage) {
-		AGAError(@"_UICreateScreenUIImage not found");
-		return;
-	}
-	UIImage *image = (__bridge_transfer UIImage *)screenImage();
-	if (!image) {
-		AGAError(@"screen capture returned nothing");
-		return;
-	}
-
-	NSMutableArray *widgets = [NSMutableArray array];
-	agaFindWidgets(agaHome.view, widgets);
-	BOOL savedImage = [UIImageJPEGRepresentation(image, 0.85) writeToFile:@"/var/mobile/Documents/agaodt_home.jpg" atomically:YES];
-	BOOL savedInfo = [@{@"width": @(UIScreen.mainScreen.bounds.size.width), @"widgets": widgets} writeToFile:@"/var/mobile/Documents/agaodt_home.plist" atomically:YES];
-	AGALog(@"home screen captured: size=%@ widgets=%@ savedImage=%d savedInfo=%d", NSStringFromCGSize(image.size), widgets, savedImage, savedInfo);
-}
-
-// waits for the animation to settle, only the latest request runs
-static void agaScheduleCapture(void) {
-	NSUInteger request = ++agaRequest;
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-		if (request == agaRequest) agaCapture();
-	});
-}
 
 #pragma mark - Always On Display
 
@@ -790,20 +729,62 @@ static BOOL agaSkipDimWarning(void) {
 }
 %end
 
-%hook SBHomeScreenViewController
-- (void)viewDidAppear:(BOOL)animated {
-	%orig;
-	agaHome = self;
-	AGALog(@"home screen appeared");
-	agaScheduleCapture();
+// Earlier versions saved a picture of the home screen, and copies of its widgets
+// inside the themes. Delete all of it, this does nothing once it is gone
+static NSDictionary *agaWithoutWidgets(NSDictionary *theme, NSSet *crops) {
+	NSMutableDictionary *clean = [theme mutableCopy];
+	NSMutableArray *kept = [NSMutableArray array];
+	for (NSDictionary *element in theme[@"elements"]) {
+		// matching the picture also catches duplicated widgets, which lost the flag
+		if (!element[@"widget"] && !(element[@"image"] && [crops containsObject:element[@"image"]])) [kept addObject:element];
+	}
+	if (theme[@"elements"]) clean[@"elements"] = kept;
+	[clean removeObjectForKey:@"hasWidgets"];
+	return clean;
 }
-%end
+
+static void agaRemoveCaptures(void) {
+	for (NSString *file in @[@"/var/mobile/Documents/agaodt_home.jpg", @"/var/mobile/Documents/agaodt_home.plist"]) {
+		if ([NSFileManager.defaultManager removeItemAtPath:file error:nil]) AGALog(@"deleted %@", file);
+	}
+
+	// "theme" is the applied one, "themes" the saved list
+	NSDictionary *theme = agaPref(@"theme");
+	NSArray *themes = agaPref(@"themes");
+	NSMutableArray *all = [NSMutableArray array];
+	if (theme) [all addObject:theme];
+	for (NSDictionary *item in themes) {
+		if (item[@"data"]) [all addObject:item[@"data"]];
+	}
+	NSMutableSet *crops = [NSMutableSet set];
+	for (NSDictionary *data in all) {
+		for (NSDictionary *element in data[@"elements"]) {
+			if (element[@"widget"] && element[@"image"]) [crops addObject:element[@"image"]];
+		}
+	}
+
+	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+	if (theme) {
+		NSDictionary *clean = agaWithoutWidgets(theme, crops);
+		if (![clean isEqual:theme]) [defaults setObject:clean forKey:@"theme" inDomain:nsDomainString];
+	}
+	if (themes) {
+		NSMutableArray *list = [NSMutableArray array];
+		for (NSDictionary *item in themes) {
+			NSMutableDictionary *copy = [item mutableCopy];
+			if (item[@"data"]) copy[@"data"] = agaWithoutWidgets(item[@"data"], crops);
+			[list addObject:copy];
+		}
+		if (![list isEqual:themes]) [defaults setObject:list forKey:@"themes" inDomain:nsDomainString];
+	}
+}
 
 %hook SpringBoard
 - (void)applicationDidFinishLaunching:(id)application {
 	%orig;
 	// in case SpringBoard restarted while the AOD had it switched off
 	agaRestoreAssistiveTouch();
+	agaRemoveCaptures();
 	agaLastActivity = CACurrentMediaTime();
 	NSTimer *watch = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
 		agaWatch();
@@ -822,7 +803,6 @@ static BOOL agaSkipDimWarning(void) {
 - (void)frontDisplayDidChange:(id)display {
 	%orig;
 	AGALog(@"front display changed: %@", [display class]);
-	agaScheduleCapture();
 }
 %end
 
@@ -1058,7 +1038,7 @@ static void agaDumpMethod(NSString *className, NSString *selectorName) {
 	CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, agaDismiss, CFSTR("com.apple.springboard.hasBlankedScreen"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 	AGALog(@"loaded: iOS %@", NSProcessInfo.processInfo.operatingSystemVersionString);
 	// a missing class or method means that hook silently does nothing
-	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidWarn:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidWarn:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidExpire:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidExpire:"], @[@"SBHomeScreenViewController", @"viewDidAppear:"], @[@"SpringBoard", @"frontDisplayDidChange:"], @[@"SBScreenshotManager", @"saveScreenshotsWithCompletion:"], @[@"SBCombinationHardwareButton", @"screenshotGesture:"], @[@"SBCombinationHardwareButtonActions", @"performTakeScreenshotAction"], @[@"SpringBoard", @"takeScreenshot"], @[@"SpringBoard", @"takeScreenshotAndEdit:"]]) {
+	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidWarn:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidWarn:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidExpire:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidExpire:"], @[@"SpringBoard", @"frontDisplayDidChange:"], @[@"SBScreenshotManager", @"saveScreenshotsWithCompletion:"], @[@"SBCombinationHardwareButton", @"screenshotGesture:"], @[@"SBCombinationHardwareButtonActions", @"performTakeScreenshotAction"], @[@"SpringBoard", @"takeScreenshot"], @[@"SpringBoard", @"takeScreenshotAndEdit:"]]) {
 		// class_getInstanceMethod, unlike a message to the class, doesn't run +initialize this early
 		if (!class_getInstanceMethod(NSClassFromString(hook[0]), NSSelectorFromString(hook[1]))) AGAError(@"hook target missing: -[%@ %@]", hook[0], hook[1]);
 		else AGALog(@"hook target found: -[%@ %@]", hook[0], hook[1]);

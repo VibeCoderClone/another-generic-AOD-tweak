@@ -117,9 +117,6 @@ static UIImage *AGAGif(NSString *path) {
 	CGPoint _start;
 	CGRect _original;
 	BOOL _resizing, _dragging, _deleted;
-	UIImage *_home;
-	NSArray<NSString *> *_widgets;
-	CGFloat _homeWidth;
 }
 
 static BOOL AGAIsLabel(NSDictionary *element) {
@@ -128,7 +125,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 - (instancetype)initWithFrame:(CGRect)frame theme:(NSDictionary *)saved {
 	if ((self = [super initWithFrame:frame])) {
-		self.backgroundColor = AGAColor(0x11131f);
+		self.backgroundColor = UIColor.blackColor;
 		self.contentMode = UIViewContentModeRedraw;
 		_images = [NSCache new];
 		_views = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
@@ -144,30 +141,16 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		[_theme addEntriesFromDictionary:saved];
 		_elements = [NSMutableArray array];
 		for (NSDictionary *element in saved[@"elements"]) [_elements addObject:[element mutableCopy]];
-		// written by the tweak in SpringBoard
-		_home = [UIImage imageWithContentsOfFile:@"/var/mobile/Documents/agaodt_home.jpg"];
-		NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Documents/agaodt_home.plist"];
-		_widgets = info[@"widgets"];
-		_homeWidth = [info[@"width"] doubleValue];
 		[self addDefaults];
-		AGALog(@"canvas: frame=%@ elements=%lu homeImage=%d widgets=%lu", NSStringFromCGRect(frame), (unsigned long)_elements.count, _home != nil, (unsigned long)_widgets.count);
+		AGALog(@"canvas: frame=%@ elements=%lu", NSStringFromCGRect(frame), (unsigned long)_elements.count);
 		[self addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)]];
 	}
 	return self;
 }
 
-// Clock, date and widgets become ordinary elements once, so removing them sticks
+// Clock and date become ordinary elements once, so removing them sticks
 - (void)addDefaults {
 	NSUInteger index = 0;
-	if (_home && _homeWidth > 0 && _widgets.count && ![_theme[@"hasWidgets"] boolValue]) {
-		for (NSString *string in _widgets) {
-			CGRect rect = CGRectFromString(string);
-			NSData *crop = UIImageJPEGRepresentation([self crop:rect], 0.8);
-			if (!crop) continue;
-			[_elements insertObject:[@{@"type": @"picture", @"widget": @YES, @"image": crop, @"x": @(rect.origin.x - _homeWidth / 2), @"y": @(rect.origin.y), @"w": @(rect.size.width), @"h": @(rect.size.height)} mutableCopy] atIndex:index++];
-		}
-		_theme[@"hasWidgets"] = @YES;
-	}
 	if (![_theme[@"hasClock"] boolValue]) {
 		CGFloat date = [_theme[@"date"] doubleValue];
 		[_elements insertObject:[@{@"type": @"date", @"x": @0, @"y": @72, @"w": @0, @"h": @0} mutableCopy] atIndex:index++];
@@ -178,43 +161,12 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 - (void)reset {
 	[_elements filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *element, NSDictionary *bindings) {
-		return !AGAIsLabel(element) && !element[@"widget"];
+		return !AGAIsLabel(element);
 	}]];
-	[_theme removeObjectsForKeys:@[@"hasClock", @"hasWidgets"]];
+	[_theme removeObjectForKey:@"hasClock"];
 	_selected = nil;
 	[self addDefaults];
 	[self save];
-}
-
-// part of the home screen picture, rect in screen points
-- (UIImage *)crop:(CGRect)rect {
-	CGFloat scale = CGImageGetWidth(_home.CGImage) / _homeWidth;
-	CGImageRef part = CGImageCreateWithImageInRect(_home.CGImage, CGRectApplyAffineTransform(rect, CGAffineTransformMakeScale(scale, scale)));
-	if (!part) return nil;
-	UIImage *image = [UIImage imageWithCGImage:part];
-	CGImageRelease(part);
-	return image;
-}
-
-- (void)drawBackground {
-	if (!_home || _homeWidth <= 0) return;
-	CGFloat fit = self.bounds.size.width / _homeWidth;
-	[_home drawInRect:CGRectMake(0, 0, self.bounds.size.width, _home.size.height * self.bounds.size.width / _home.size.width)];
-	if ([_theme[@"hasWidgets"] boolValue]) {
-		// cover the original widgets with the wallpaper right beside them
-		for (NSString *string in _widgets) {
-			CGRect rect = CGRectInset(CGRectFromString(string), -2, -2);
-			CGFloat x = rect.origin.x >= 6 ? rect.origin.x - 4 : CGRectGetMaxX(rect) + 2;
-			UIImage *strip = [self crop:CGRectMake(x, rect.origin.y, 2, rect.size.height)];
-			CGRect target = CGRectApplyAffineTransform(rect, CGAffineTransformMakeScale(fit, fit));
-			CGContextSaveGState(UIGraphicsGetCurrentContext());
-			[[UIBezierPath bezierPathWithRoundedRect:target cornerRadius:22] addClip];
-			[strip drawInRect:target];
-			CGContextRestoreGState(UIGraphicsGetCurrentContext());
-		}
-	}
-	[[UIColor colorWithWhite:0 alpha:0.35] setFill];
-	UIRectFillUsingBlendMode(self.bounds, kCGBlendModeNormal);
 }
 
 - (NSString *)textOf:(NSDictionary *)element {
@@ -231,7 +183,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	if (element[key]) return [element[key] doubleValue];
 	NSString *type = element[@"type"];
 	if ([key isEqual:@"alpha"] || [key isEqual:@"zoom"] || [key isEqual:@"speed"]) return 100;
-	if ([key isEqual:@"radius"]) return element[@"widget"] ? 22 : 12;
+	if ([key isEqual:@"radius"]) return 12;
 	if ([key isEqual:@"line"]) return 5;
 	if ([key isEqual:@"font"]) return AGAIsLabel(element) ? [_theme[type] doubleValue] : [element[@"h"] doubleValue] / 1.2;
 	if ([key isEqual:@"color"]) {
@@ -292,10 +244,6 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[_elements addObject:element];
 	_selected = element;
 	[self save];
-}
-
-- (void)drawRect:(CGRect)rect {
-	[self drawBackground];
 }
 
 - (void)setNeedsDisplay {
@@ -426,10 +374,6 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		UIImage *image = [_images objectForKey:element[@"image"]];
 		if (!image && (image = [UIImage imageWithData:element[@"image"]])) [_images setObject:image forKey:element[@"image"]];
 		[image drawInRect:[self contentOf:element in:bounds]];
-		if (element[@"widget"]) {
-			[[UIColor colorWithWhite:0 alpha:0.35] setFill];
-			UIRectFillUsingBlendMode(bounds, kCGBlendModeNormal);
-		}
 	} else if ([type isEqualToString:@"text"]) {
 		[element[@"text"] drawInRect:bounds withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:bounds.size.height / 1.2 weight:UIFontWeightSemibold], NSForegroundColorAttributeName: AGAColor([self value:@"color" of:element])}];
 	} else {
@@ -639,7 +583,6 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	NSMutableDictionary *copy = [_selected mutableCopy];
 	copy[@"x"] = @([copy[@"x"] doubleValue] + 16);
 	copy[@"y"] = @([copy[@"y"] doubleValue] + 16);
-	[copy removeObjectForKey:@"widget"];
 	[_elements addObject:copy];
 	_selected = copy;
 	[self save];

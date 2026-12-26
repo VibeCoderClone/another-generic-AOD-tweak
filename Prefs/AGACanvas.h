@@ -22,7 +22,7 @@ static inline BOOL AGAIsPad(void) {
 - (void)stopMedia;
 // starts them again
 - (void)resumeMedia;
-// Puts the clock, date and widgets back where they started
+// Puts the clock and date back where they started
 - (void)reset;
 @property (nonatomic, strong) NSMutableDictionary *selected;
 @property (nonatomic, copy) void (^saved)(void);
