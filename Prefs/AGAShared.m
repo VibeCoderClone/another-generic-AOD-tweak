@@ -41,6 +41,7 @@ void AGASet(NSString *key, id value) {
 UIImage *AGAIcon(NSString *name, CGFloat size, UIColor *color, CGFloat stroke) {
 	// ';' separates strokes, each stroke is a list of x,y points
 	NSDictionary *lines = @{
+		@"layers": @"12,4 21,9 12,14 3,9 12,4;3,14 12,19 21,14",
 		@"sliders": @"4,7 14,7;18,7 20,7;4,17 6,17;10,17 20,17;14,5 14,9;10,15 10,19",
 		@"brush": @"10,14 20,4",
 		@"code": @"8,7 3,12 8,17;16,7 21,12 16,17",

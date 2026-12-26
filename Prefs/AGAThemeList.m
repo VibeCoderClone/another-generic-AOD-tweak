@@ -1,4 +1,5 @@
 #import <PhotosUI/PhotosUI.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "AGAThemeList.h"
 #import "AGAThemeController.h"
 #import "AGALog.h"
@@ -36,12 +37,17 @@ static void AGAUpdate(NSString *identifier, NSDictionary *data, BOOL live) {
 	if (live && [AGAGet(@"activeTheme", @"") isEqual:identifier]) AGASet(@"theme", data);
 }
 
+// finite and small enough that no view can be asked for an absurd size
+static BOOL AGASaneNumber(id value, double limit) {
+	return [value isKindOfClass:NSNumber.class] && isfinite([value doubleValue]) && fabs([value doubleValue]) <= limit;
+}
+
 // nil when the theme can be drawn safely
 static NSString *AGAThemeError(NSDictionary *theme) {
 	NSDictionary *data = theme[@"data"];
 	if (![data isKindOfClass:NSDictionary.class]) return @"Theme data is missing.";
-	for (NSString *key in @[@"color", @"time", @"date"]) {
-		if (data[key] && ![data[key] isKindOfClass:NSNumber.class]) return [NSString stringWithFormat:@"Bad value for %@.", key];
+	for (NSString *key in @[@"color", @"time", @"date", @"hasClock"]) {
+		if (data[key] && !AGASaneNumber(data[key], [key isEqual:@"color"] ? 0xffffff : 1000)) return [NSString stringWithFormat:@"Bad value for %@.", key];
 	}
 	id elements = data[@"elements"] ?: @[];
 	if (![elements isKindOfClass:NSArray.class]) return @"Element list is damaged.";
@@ -50,17 +56,125 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 	for (NSDictionary *element in elements) {
 		if (![element isKindOfClass:NSDictionary.class] || !needs[element[@"type"]]) return @"Unknown element type.";
 		for (NSString *key in @[@"x", @"y", @"w", @"h"]) {
-			if (![element[key] isKindOfClass:NSNumber.class]) return @"An element has no position.";
+			if (!AGASaneNumber(element[key], 10000)) return @"An element has no position.";
+		}
+		for (NSString *key in @[@"alpha", @"rot", @"radius", @"line", @"font", @"zoom", @"panX", @"panY", @"speed", @"hidden", @"locked", @"vector", @"closed"]) {
+			if (element[key] && !AGASaneNumber(element[key], 10000)) return @"An element has a bad setting.";
+		}
+		if (element[@"color"] && !AGASaneNumber(element[@"color"], 0xffffff)) return @"An element has a bad color.";
+		for (NSString *key in @[@"shape", @"media", @"kind"]) {
+			if (element[key] && ![element[key] isKindOfClass:NSString.class]) return @"An element is damaged.";
 		}
 		NSString *field = fields[element[@"type"]];
 		if (field && ![element[field] isKindOfClass:needs[element[@"type"]]]) return @"An element has no content.";
 		if ([element[@"type"] isEqual:@"pen"]) {
+			// pencil points are x, y. Vector anchors add the handle
+			NSUInteger size = [element[@"vector"] boolValue] ? 4 : 2;
 			for (NSArray *point in element[@"points"]) {
-				if (![point isKindOfClass:NSArray.class] || point.count != 2) return @"A drawing is damaged.";
+				if (![point isKindOfClass:NSArray.class] || point.count != size) return @"A drawing is damaged.";
+				for (id number in point) {
+					if (!AGASaneNumber(number, 10000)) return @"A drawing is damaged.";
+				}
 			}
 		}
 	}
 	return nil;
+}
+
+#pragma mark - Export and import
+
+// a theme file is a binary property list, with its videos and GIFs inside
+static NSString *const AGAFormat = @"aga-theme";
+static const unsigned long long AGAMaxFile = 200 * 1024 * 1024;
+
+static NSError *AGAFail(NSString *reason) {
+	return [NSError errorWithDomain:AGAFormat code:1 userInfo:@{NSLocalizedDescriptionKey: reason}];
+}
+
+static NSURL *AGAExport(NSDictionary *theme, NSError **error) {
+	NSMutableDictionary *media = [NSMutableDictionary dictionary];
+	for (NSDictionary *element in theme[@"data"][@"elements"]) {
+		NSString *name = element[@"media"];
+		if (!name || media[name]) continue;
+		NSData *file = [NSData dataWithContentsOfFile:[AGA_MEDIA_DIR stringByAppendingPathComponent:name] options:NSDataReadingMappedIfSafe error:error];
+		if (!file) return nil;
+		media[name] = file;
+	}
+	NSMutableDictionary *package = [theme mutableCopy];
+	[package removeObjectForKey:@"id"];
+	[package addEntriesFromDictionary:@{@"format": AGAFormat, @"version": @1, @"media": media}];
+	NSData *bytes = [NSPropertyListSerialization dataWithPropertyList:package format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
+	if (!bytes) return nil;
+	if (bytes.length > AGAMaxFile) {
+		if (error) *error = AGAFail(@"This theme is larger than 200 MB.");
+		return nil;
+	}
+	NSString *name = [[theme[@"name"] componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/\\:"]] componentsJoinedByString:@"-"];
+	if (name.length > 60) name = [name substringToIndex:[name rangeOfComposedCharacterSequenceAtIndex:60].location];
+	NSURL *target = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[(name.length ? name : @"Theme") stringByAppendingPathExtension:@"agatheme"]]];
+	return [bytes writeToURL:target options:NSDataWritingAtomic error:error] ? target : nil;
+}
+
+// adds the theme in the file to the list, without applying it
+static BOOL AGAImport(NSURL *url, NSError **error) {
+	NSNumber *size = nil;
+	[url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+	if (size.unsignedLongLongValue > AGAMaxFile) {
+		if (error) *error = AGAFail(@"The file is larger than 200 MB.");
+		return NO;
+	}
+	NSData *bytes = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:error];
+	if (!bytes) return NO;
+	NSDictionary *package = [NSPropertyListSerialization propertyListWithData:bytes options:NSPropertyListImmutable format:NULL error:nil];
+	if (![package isKindOfClass:NSDictionary.class] || ![package[@"format"] isEqual:AGAFormat] || ![package[@"version"] isEqual:@1]) {
+		if (error) *error = AGAFail(@"This is not a theme file, or it needs a newer version of the tweak.");
+		return NO;
+	}
+	NSString *problem = AGAThemeError(package);
+	NSDictionary *media = package[@"media"];
+	if (!problem && ![media isKindOfClass:NSDictionary.class]) problem = @"The media list is damaged.";
+	if (problem) {
+		if (error) *error = AGAFail(problem);
+		return NO;
+	}
+
+	NSFileManager *files = NSFileManager.defaultManager;
+	[files createDirectoryAtPath:AGA_MEDIA_DIR withIntermediateDirectories:YES attributes:nil error:nil];
+	// media get new names, so nothing in the file can pick where it is written
+	NSMutableDictionary *renamed = [NSMutableDictionary dictionary];
+	NSMutableArray *written = [NSMutableArray array], *elements = [NSMutableArray array];
+	for (NSDictionary *element in package[@"data"][@"elements"]) {
+		NSString *old = element[@"media"];
+		if (!old) {
+			[elements addObject:element];
+			continue;
+		}
+		NSData *file = media[old];
+		if (!renamed[old] && [file isKindOfClass:NSData.class]) {
+			NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:[element[@"kind"] isEqual:@"gif"] ? @"gif" : @"mov"];
+			NSString *path = [AGA_MEDIA_DIR stringByAppendingPathComponent:name];
+			if ([file writeToFile:path options:NSDataWritingAtomic error:nil]) {
+				renamed[old] = name;
+				[written addObject:path];
+			}
+		}
+		if (!renamed[old]) {
+			for (NSString *path in written) [files removeItemAtPath:path error:nil];
+			if (error) *error = AGAFail(@"A video or GIF is missing or could not be saved.");
+			return NO;
+		}
+		NSMutableDictionary *copy = [element mutableCopy];
+		copy[@"media"] = renamed[old];
+		[elements addObject:copy];
+	}
+	NSMutableDictionary *data = [package[@"data"] mutableCopy];
+	data[@"elements"] = elements;
+	NSString *name = [package[@"name"] isKindOfClass:NSString.class] ? package[@"name"] : @"Imported theme";
+	NSString *about = [package[@"description"] isKindOfClass:NSString.class] ? package[@"description"] : @"";
+	NSMutableDictionary *theme = [@{@"id": NSUUID.UUID.UUIDString, @"name": name, @"description": about, @"data": data} mutableCopy];
+	if ([package[@"icon"] isKindOfClass:NSData.class]) theme[@"icon"] = package[@"icon"];
+	AGASet(@"themes", [AGAThemes() arrayByAddingObject:theme]);
+	return YES;
 }
 
 static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
@@ -316,7 +430,7 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 
 #pragma mark - List
 
-@interface AGAThemeList () <UIPopoverPresentationControllerDelegate>
+@interface AGAThemeList () <UIPopoverPresentationControllerDelegate, UIDocumentPickerDelegate>
 @end
 
 @implementation AGAThemeList {
@@ -326,7 +440,13 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 	[super viewDidLoad];
 	self.navigationItem.title = @"";
 	self.navigationItem.backButtonTitle = @"Back";
-	UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(add:)];
+	// no action of its own, so touching + opens the menu
+	UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:nil action:nil];
+	__weak __typeof__(self) weakSelf = self;
+	add.menu = [UIMenu menuWithChildren:@[
+		[UIAction actionWithTitle:@"Create" image:[UIImage systemImageNamed:@"plus.square"] identifier:nil handler:^(UIAction *action) { [weakSelf create]; }],
+		[UIAction actionWithTitle:@"Import" image:[UIImage systemImageNamed:@"square.and.arrow.down"] identifier:nil handler:^(UIAction *action) { [weakSelf pickTheme]; }],
+	]];
 	self.navigationItem.rightBarButtonItem = add;
 
 	// edge to edge on iPhone, inset card on iPad
@@ -343,7 +463,7 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 	UILabel *empty = nil;
 	if (!AGAThemes().count) {
 		empty = [UILabel new];
-		empty.text = @"No themes yet. Tap + to make one.";
+		empty.text = @"No themes yet. Tap + to make or import one.";
 		empty.textColor = UIColor.secondaryLabelColor;
 		empty.textAlignment = NSTextAlignmentCenter;
 	}
@@ -354,7 +474,41 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 	[super viewWillAppear:animated];
 	[self reload];
 }
-- (void)add:(UIBarButtonItem *)button {
+- (void)pickTheme {
+	UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
+	picker.delegate = self;
+	picker.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	[self presentViewController:picker animated:YES completion:nil];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+	NSError *error = nil;
+	if (urls.firstObject && !AGAImport(urls.firstObject, &error)) [self report:@"Couldn't import theme" error:error];
+	// the picker handed over a copy of the file
+	if (urls.firstObject) [NSFileManager.defaultManager removeItemAtURL:urls.firstObject error:nil];
+	[self reload];
+}
+- (void)report:(NSString *)title error:(NSError *)error {
+	AGAError(@"%@: %@", title, error);
+	UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+	[alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+	alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	// the file picker may still be on its way out
+	dispatch_async(dispatch_get_main_queue(), ^{ [self presentViewController:alert animated:YES completion:nil]; });
+}
+- (void)export:(NSDictionary *)theme from:(UIView *)source {
+	NSError *error = nil;
+	NSURL *file = AGAExport(theme, &error);
+	if (!file) {
+		[self report:@"Couldn't export theme" error:error];
+		return;
+	}
+	UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[file] applicationActivities:nil];
+	share.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	share.popoverPresentationController.sourceView = source;
+	share.popoverPresentationController.sourceRect = source.bounds;
+	[self presentViewController:share animated:YES completion:nil];
+}
+- (void)create {
 	AGANewTheme *form = [AGANewTheme new];
 	__weak __typeof__(self) weakSelf = self;
 	form.create = ^(NSDictionary *theme) {
@@ -363,7 +517,7 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 	};
 	form.modalPresentationStyle = UIModalPresentationPopover;
 	form.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-	form.popoverPresentationController.barButtonItem = button;
+	form.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItem;
 	form.popoverPresentationController.delegate = self;
 	[self presentViewController:form animated:YES completion:nil];
 }
@@ -398,19 +552,41 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 	preview.parentController = self;
 	[self pushController:preview];
 }
-// swipe a theme to edit or delete it
+- (void)remove:(NSDictionary *)theme {
+	NSMutableArray *themes = [AGAThemes() mutableCopy];
+	[themes removeObject:theme];
+	AGASet(@"themes", themes);
+	if ([AGAGet(@"activeTheme", @"") isEqual:theme[@"id"]]) {
+		AGASet(@"activeTheme", nil);
+		AGASet(@"theme", nil);
+	}
+	[self reload];
+}
+// hold a theme for its menu
+- (UIContextMenuConfiguration *)tableView:(UITableView *)table contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)path point:(CGPoint)point {
+	NSDictionary *theme = AGAThemes()[path.row];
+	__weak __typeof__(self) weakSelf = self;
+	__weak UITableView *weakTable = table;
+	return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^(NSArray<UIMenuElement *> *suggested) {
+		NSMutableArray *actions = [NSMutableArray array];
+		if (!AGAThemeError(theme)) {
+			[actions addObject:[UIAction actionWithTitle:@"Edit" image:[UIImage systemImageNamed:@"pencil"] identifier:nil handler:^(UIAction *action) { [weakSelf edit:theme]; }]];
+			[actions addObject:[UIAction actionWithTitle:@"Export" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *action) {
+				[weakSelf export:theme from:[weakTable cellForRowAtIndexPath:path] ?: weakTable];
+			}]];
+		}
+		UIAction *remove = [UIAction actionWithTitle:@"Delete" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *action) { [weakSelf remove:theme]; }];
+		remove.attributes = UIMenuElementAttributesDestructive;
+		[actions addObject:remove];
+		return [UIMenu menuWithChildren:actions];
+	}];
+}
+// swipe a theme to edit, export or delete it
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)table trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)path {
 	NSDictionary *theme = AGAThemes()[path.row];
 	UIContextualAction *remove = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Delete" handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
-		NSMutableArray *themes = [AGAThemes() mutableCopy];
-		[themes removeObject:theme];
-		AGASet(@"themes", themes);
-		if ([AGAGet(@"activeTheme", @"") isEqual:theme[@"id"]]) {
-			AGASet(@"activeTheme", nil);
-			AGASet(@"theme", nil);
-		}
 		done(YES);
-		[self reload];
+		[self remove:theme];
 	}];
 	remove.backgroundColor = AGAColor(AGA_PINK);
 	NSMutableArray *actions = [NSMutableArray arrayWithObject:remove];
@@ -421,6 +597,12 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 		}];
 		edit.backgroundColor = AGAColor(AGA_BLUE_FILL);
 		[actions addObject:edit];
+		UIContextualAction *send = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Export" handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
+			done(YES);
+			[self export:theme from:[table cellForRowAtIndexPath:path] ?: table];
+		}];
+		send.backgroundColor = AGAColor(AGA_GRAY);
+		[actions addObject:send];
 	}
 	return [UISwipeActionsConfiguration configurationWithActions:actions];
 }

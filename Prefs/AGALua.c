@@ -1,0 +1,130 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "lua.h"
+#include "lauxlib.h"
+#include "lualib.h"
+#include "AGALua.h"
+
+#define AGA_MEMORY (8 * 1024 * 1024)
+#define AGA_OUTPUT (16 * 1024)
+#define AGA_SECONDS 0.25
+
+typedef struct {
+	size_t used, printed;
+	double deadline;
+	char output[AGA_OUTPUT + 1];
+} AGARun;
+
+static double agaNow(void) {
+	struct timespec time;
+	clock_gettime(CLOCK_MONOTONIC, &time);
+	return time.tv_sec + time.tv_nsec / 1e9;
+}
+
+static void *agaAlloc(void *context, void *pointer, size_t old, size_t size) {
+	AGARun *run = context;
+	if (!pointer) old = 0;
+	if (!size) {
+		free(pointer);
+		run->used -= old;
+		return NULL;
+	}
+	if (size > old && run->used - old + size > AGA_MEMORY) return NULL;
+	void *grown = realloc(pointer, size);
+	if (grown) run->used = run->used - old + size;
+	return grown;
+}
+
+static AGARun *agaRunOf(lua_State *L) {
+	void *context = NULL;
+	lua_getallocf(L, &context);
+	return context;
+}
+
+static void agaHook(lua_State *L, lua_Debug *debug) {
+	if (agaNow() < agaRunOf(L)->deadline) return;
+	// from now on fail on every instruction, so pcall can't keep the script alive
+	lua_sethook(L, agaHook, LUA_MASKCOUNT, 1);
+	luaL_error(L, "script ran for too long");
+}
+
+static void agaAppend(AGARun *run, const char *text, size_t length) {
+	if (length > AGA_OUTPUT - run->printed) length = AGA_OUTPUT - run->printed;
+	memcpy(run->output + run->printed, text, length);
+	run->printed += length;
+}
+
+static int agaPrint(lua_State *L) {
+	AGARun *run = agaRunOf(L);
+	int count = lua_gettop(L);
+	for (int i = 1; i <= count; i++) {
+		lua_getglobal(L, "tostring");
+		lua_pushvalue(L, i);
+		lua_call(L, 1, 1);
+		size_t length = 0;
+		const char *text = lua_tolstring(L, -1, &length);
+		if (i > 1) agaAppend(run, "\t", 1);
+		if (text) agaAppend(run, text, length);
+		lua_pop(L, 1);
+	}
+	agaAppend(run, "\n", 1);
+	return 0;
+}
+
+static void agaSandbox(lua_State *L) {
+	static const luaL_Reg libraries[] = {{"", luaopen_base}, {LUA_TABLIBNAME, luaopen_table}, {LUA_STRLIBNAME, luaopen_string}, {LUA_MATHLIBNAME, luaopen_math}};
+	for (size_t i = 0; i < sizeof(libraries) / sizeof(*libraries); i++) {
+		lua_pushcfunction(L, libraries[i].func);
+		lua_pushstring(L, libraries[i].name);
+		lua_call(L, 1, 0);
+	}
+	// base functions that reach files, compile code or get around the limits
+	static const char *const removed[] = {"dofile", "loadfile", "load", "loadstring", "collectgarbage", "getfenv", "setfenv", "newproxy", "gcinfo"};
+	for (size_t i = 0; i < sizeof(removed) / sizeof(*removed); i++) {
+		lua_pushnil(L);
+		lua_setglobal(L, removed[i]);
+	}
+	lua_getglobal(L, LUA_STRLIBNAME);
+	lua_pushnil(L);
+	lua_setfield(L, -2, "dump");
+	lua_pop(L, 1);
+	lua_pushcfunction(L, agaPrint);
+	lua_setglobal(L, "print");
+	// the scripting API starts here
+	lua_newtable(L);
+	lua_pushcfunction(L, agaPrint);
+	lua_setfield(L, -2, "log");
+	lua_pushinteger(L, 1);
+	lua_setfield(L, -2, "api");
+	lua_setglobal(L, "aga");
+}
+
+char *AGALuaRun(const char *source, size_t length, char **error) {
+	*error = NULL;
+	AGARun *run = calloc(1, sizeof(AGARun));
+	lua_State *L = run ? lua_newstate(agaAlloc, run) : NULL;
+	if (!L) {
+		free(run);
+		*error = strdup("could not start LuaJIT");
+		return strdup("");
+	}
+	agaSandbox(L);
+	// "t" refuses bytecode, which can crash the VM
+	int status = luaL_loadbufferx(L, source, length, "=script", "t");
+	if (!status) {
+		run->deadline = agaNow() + AGA_SECONDS;
+		lua_sethook(L, agaHook, LUA_MASKCOUNT, 1000);
+		status = lua_pcall(L, 0, 0, 0);
+		lua_sethook(L, NULL, 0, 0);
+	}
+	if (status) {
+		const char *message = lua_tostring(L, -1);
+		*error = strdup(message ? message : "script failed");
+	}
+	char *output = strdup(run->output);
+	lua_close(L);
+	free(run);
+	return output;
+}

@@ -3,6 +3,7 @@
 #import "AGALog.h"
 #import "AGAShared.h"
 #import "AGAThemeList.h"
+#import "AGALua.h"
 
 #pragma mark - Banner
 
@@ -105,24 +106,71 @@
 
 #pragma mark - Scripting page
 
-// placeholder until the design canvas for scripting exists
+// a place to try Lua. Themes don't run scripts yet
 @interface AGAScriptingController : AGAPage
 @end
 
-@implementation AGAScriptingController
+@implementation AGAScriptingController {
+	UITextView *_source, *_output;
+}
+- (UITextView *)textView:(BOOL)editable {
+	UITextView *view = [UITextView new];
+	view.editable = editable;
+	view.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular];
+	view.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+	view.layer.cornerRadius = 10;
+	view.autocorrectionType = UITextAutocorrectionTypeNo;
+	view.autocapitalizationType = UITextAutocapitalizationTypeNone;
+	view.smartQuotesType = UITextSmartQuotesTypeNo;
+	view.smartDashesType = UITextSmartDashesTypeNo;
+	view.translatesAutoresizingMaskIntoConstraints = NO;
+	[self.view addSubview:view];
+	return view;
+}
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	self.title = @"Scripting (Lua)";
-	UILabel *label = [UILabel new];
-	label.text = @"Lua scripting is coming soon.";
-	label.font = [UIFont systemFontOfSize:15];
-	label.textColor = UIColor.secondaryLabelColor;
-	label.translatesAutoresizingMaskIntoConstraints = NO;
-	[self.view addSubview:label];
+	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Run" style:UIBarButtonItemStyleDone target:self action:@selector(run)];
+	_source = [self textView:YES];
+	_source.text = AGAGet(@"script", @"print(\"Hello from LuaJIT, API \" .. aga.api)");
+	_source.accessibilityLabel = @"Script";
+	_output = [self textView:NO];
+	_output.accessibilityLabel = @"Output";
+	UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
 	[NSLayoutConstraint activateConstraints:@[
-		[label.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-		[label.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
+		[_source.topAnchor constraintEqualToAnchor:safe.topAnchor constant:12],
+		[_source.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+		[_source.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+		[_output.topAnchor constraintEqualToAnchor:_source.bottomAnchor constant:12],
+		[_output.leadingAnchor constraintEqualToAnchor:_source.leadingAnchor],
+		[_output.trailingAnchor constraintEqualToAnchor:_source.trailingAnchor],
+		[_output.heightAnchor constraintEqualToAnchor:_source.heightAnchor multiplier:0.5],
+		// stays above the keyboard
+		[_output.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-12],
 	]];
+}
+- (void)viewWillDisappear:(BOOL)animated {
+	[super viewWillDisappear:animated];
+	AGASet(@"script", _source.text);
+}
+- (void)run {
+	AGASet(@"script", _source.text);
+	NSData *source = [_source.text dataUsingEncoding:NSUTF8StringEncoding];
+	self.navigationItem.rightBarButtonItem.enabled = NO;
+	// off the main thread, so a slow script doesn't freeze the page
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		char *error = NULL;
+		char *printed = AGALuaRun(source.bytes, source.length, &error);
+		// a script may print bytes that aren't UTF-8, Latin-1 always decodes
+		NSString *text = [NSString stringWithUTF8String:printed] ?: [NSString stringWithCString:printed encoding:NSISOLatin1StringEncoding];
+		if (error) text = [text stringByAppendingFormat:@"Error: %s", error];
+		free(printed);
+		free(error);
+		dispatch_async(dispatch_get_main_queue(), ^{
+			self->_output.text = text;
+			self.navigationItem.rightBarButtonItem.enabled = YES;
+		});
+	});
 }
 @end
 
@@ -213,11 +261,9 @@
 	if (path.section == 1) {
 		switch (path.row) {
 			case 0: {
+				// a 60 Hz panel can't slow down, there this only limits how often it is redrawn
 				BOOL proMotion = UIScreen.mainScreen.maximumFramesPerSecond > 60;
-				AGASliderCell *cell = [[AGASliderCell alloc] initWithTitle:@"Lower Hz" subtitle:proMotion ? @"Cap on AOD, screen minimum applies" : @"Needs a ProMotion screen" key:@"lowerHz" format:@"%d Hz" min:1 max:120 fallback:1];
-				cell.userInteractionEnabled = proMotion;
-				cell.contentView.alpha = proMotion ? 1 : 0.4;
-				return cell;
+				return [[AGASliderCell alloc] initWithTitle:@"Lower Hz" subtitle:proMotion ? @"Cap on AOD, screen minimum applies" : @"Redraw cap, panel stays 60 Hz, 60 is off" key:@"lowerHz" format:@"%d Hz" min:1 max:proMotion ? 120 : 60 fallback:proMotion ? 1 : 60];
 			}
 			case 1: return [[AGASliderCell alloc] initWithTitle:@"Lower FPS" subtitle:@"Redraw limit on AOD, 60 is off" key:@"lowerFps" format:@"%d fps" min:1 max:60 fallback:60];
 			case 2: return [self switchCell:@"Turn on Low Power Mode" subtitle:@"When on AOD" key:@"lowPower" fallback:NO];
@@ -235,7 +281,7 @@
 	if (path.section == 2) {
 		UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
 		cell.textLabel.text = @"Scripting (Lua)";
-		cell.detailTextLabel.text = @"Coming soon";
+		cell.detailTextLabel.text = @"Try LuaJIT scripts";
 		cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
 		cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
 		cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
@@ -271,7 +317,7 @@
 		uname(&system);
 		NSString *info = [NSString stringWithFormat:@"Device: %s\niOS: %@\nTweak: %@\nEnabled: %@\nLower Hz: %@\nLow Power Mode: %@\nAnti Burn-in: %@\nDim: %@%%\nScreen max: %ld Hz\nLower FPS: %@\nStop Face ID: %@\nHide AssistiveTouch: %@\nPocket detection: %@\nBattery cutoff: %@%%\nQuiet hours: %@ (%02d:%02d to %02d:%02d)\n",
 			system.machine, NSProcessInfo.processInfo.operatingSystemVersionString,
-			[[NSBundle bundleForClass:self.class] objectForInfoDictionaryKey:@"CFBundleShortVersionString"], AGAGet(@"enabled", @YES), AGAGet(@"lowerHz", @1),
+			[[NSBundle bundleForClass:self.class] objectForInfoDictionaryKey:@"CFBundleShortVersionString"], AGAGet(@"enabled", @YES), AGAGet(@"lowerHz", UIScreen.mainScreen.maximumFramesPerSecond > 60 ? @1 : @60),
 			AGAGet(@"lowPower", @NO), AGAGet(@"antiBurnIn", @NO), AGAGet(@"dim", @20), (long)UIScreen.mainScreen.maximumFramesPerSecond,
 			AGAGet(@"lowerFps", @60), AGAGet(@"disableFaceID", @NO), AGAGet(@"hideAssistiveTouch", @YES),
 			AGAGet(@"pocketDetection", @NO), AGAGet(@"batteryCutoff", @0), AGAGet(@"quietHours", @NO),

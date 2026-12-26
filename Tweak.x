@@ -582,13 +582,12 @@ static BOOL agaShow(void) {
 	}
 	agaKeepAwake(YES);
 	// last, so it also covers links created while the window was set up
-	// Lower FPS works on any screen (60 is off), Lower Hz only on ProMotion
+	// both work on any screen. 60 is off, except that Lower Hz goes to 120 on ProMotion
 	NSNumber *hz = agaPref(@"lowerHz"), *fps = agaPref(@"lowerFps");
 	float cap = fps && fps.floatValue < 60 ? MAX(1, fps.floatValue) : 0;
-	if (UIScreen.mainScreen.maximumFramesPerSecond > 60) {
-		float limit = MIN(120, MAX(1, hz ? hz.floatValue : 1));
-		cap = cap > 0 ? MIN(cap, limit) : limit;
-	}
+	NSInteger fastest = UIScreen.mainScreen.maximumFramesPerSecond;
+	float limit = MIN(120, MAX(1, hz ? hz.floatValue : (fastest > 60 ? 1 : 60)));
+	if (fastest > 60 || limit < 60) cap = cap > 0 ? MIN(cap, limit) : limit;
 	agaSetCap(cap);
 	agaProbeFps();
 
@@ -839,6 +838,16 @@ static void agaLogScreenshotState(void) {
 	agaLogIvars(manager);
 }
 
+// last time SpringBoard itself was asked for a screenshot
+static CFTimeInterval agaTakenTime;
+
+// only reports: the request is lost inside iOS if this fires, the log's "code:" lines show the checks there
+static void agaExpectStep(CFTimeInterval pressed) {
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		if (agaTakenTime < pressed) AGAError(@"screenshot: the button action ran but nothing asked for a screenshot afterwards");
+	});
+}
+
 // each step of the path from the buttons to the saved picture, the log shows where it stops
 %hook SBCombinationHardwareButton
 - (void)screenshotGesture:(id)recognizer {
@@ -852,8 +861,16 @@ static void agaLogScreenshotState(void) {
 - (void)performTakeScreenshotAction {
 	AGALog(@"screenshot step 2: button action");
 	agaScreenshotTime = CACurrentMediaTime();
-	agaLogScreenshotState();
-	agaLogIvars((id)self);
+	// walking every ivar is risky, so only when asked, and never in the way of the action
+	if ([agaPref(@"logging") boolValue]) {
+		@try {
+			agaLogScreenshotState();
+			agaLogIvars((id)self);
+		} @catch (NSException *exception) {
+			AGAError(@"screenshot state dump failed: %@", exception.reason);
+		}
+	}
+	agaExpectStep(agaScreenshotTime);
 	%orig;
 	AGALog(@"screenshot step 2 returned");
 }
@@ -861,10 +878,12 @@ static void agaLogScreenshotState(void) {
 
 %hook SpringBoard
 - (void)takeScreenshot {
+	agaTakenTime = CACurrentMediaTime();
 	AGALog(@"screenshot step 3: takeScreenshot");
 	%orig;
 }
 - (void)takeScreenshotAndEdit:(BOOL)edit {
+	agaTakenTime = CACurrentMediaTime();
 	AGALog(@"screenshot step 4: takeScreenshotAndEdit:%d", edit);
 	%orig;
 }
@@ -880,7 +899,7 @@ static void agaLogScreenshotState(void) {
 
 %hook SBScreenshotManager
 - (void)saveScreenshotsWithCompletion:(id)completion {
-	agaScreenshotTime = CACurrentMediaTime();
+	agaScreenshotTime = agaTakenTime = CACurrentMediaTime();
 	AGALog(@"screenshot step 5: manager asked to save");
 	%orig;
 	AGALog(@"screenshot step 5 returned");
@@ -1046,6 +1065,7 @@ static void agaDumpMethod(NSString *className, NSString *selectorName) {
 	agaLogScreenshotMethods();
 	// before %init, so this reads the method itself and not our hook
 	agaDumpMethod(@"SBCombinationHardwareButtonActions", @"performTakeScreenshotAction");
+	agaDumpMethod(@"SBCombinationHardwareButton", @"screenshotGesture:");
 
 	%init;
 }

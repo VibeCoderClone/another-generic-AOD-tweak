@@ -5,3 +5,4 @@ packages/
 packages/
 .DS_Store
 *.patch
+vendor/

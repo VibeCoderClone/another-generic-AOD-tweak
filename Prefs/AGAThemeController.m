@@ -13,7 +13,7 @@
 @implementation AGAThemeController {
 	AGACanvas *_canvas;
 	UIView *_toolbar;
-	UIButton *_done, *_fit;
+	UIButton *_done, *_fit, *_finish;
 	CGFloat _zoom;
 	CGPoint _pan;
 	NSMutableArray<UIButton *> *_tools;
@@ -90,8 +90,8 @@
 	[grip addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragToolbar:)]];
 	[_toolbar addSubview:grip];
 	_tools = [NSMutableArray array];
-	NSArray *names = @[@"move", @"picture", @"shape", @"pen", @"text", @"sliders"];
-	NSArray *labels = @[@"Move", @"Picture", @"Shape", @"Pen", @"Text", @"Property"];
+	NSArray *names = @[@"move", @"picture", @"shape", @"pen", @"text", @"layers", @"sliders"];
+	NSArray *labels = @[@"Move", @"Picture", @"Shape", @"Pen", @"Text", @"Layers", @"Property"];
 	for (NSUInteger i = 0; i < names.count; i++) {
 		UIButton *button = [self button:CGRectMake(30 + i * 50, 8, 44, 44) title:nil in:_toolbar action:@selector(pick:)];
 		[button setImage:AGAIcon(names[i], 22, AGAColor(AGA_TEXT), 1.8) forState:UIControlStateNormal];
@@ -105,6 +105,83 @@
 	_fit = [self button:CGRectZero title:@"Reset zoom" in:self.view action:@selector(fit)];
 	_fit.titleLabel.font = [UIFont systemFontOfSize:15];
 	_fit.hidden = YES;
+
+	_finish = [self button:CGRectZero title:@"Finish path" in:self.view action:@selector(finishPath)];
+	_finish.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+	_finish.hidden = YES;
+	_canvas.pathChanged = ^(NSUInteger anchors) { [weakSelf showFinish:anchors > 0]; };
+	_canvas.wantsShapeMenu = ^(NSMutableDictionary *element, CGPoint point) { [weakSelf askShapeOf:element at:point]; };
+	[self buildToolMenus];
+}
+
+- (void)showFinish:(BOOL)show {
+	_finish.hidden = !show;
+}
+
+- (void)finishPath {
+	[_canvas finishPath];
+}
+
+static NSArray<NSArray *> *AGAShapeChoices(void) {
+	return @[@[@"rect", @"Rectangle", @"rectangle"], @[@"square", @"Square", @"square"], @[@"circle", @"Circle", @"circle"], @[@"star", @"Star", @"star"]];
+}
+
+// holding the Shape or Pen button lists its variants, a tap still just picks the tool
+- (void)buildToolMenus {
+	__weak __typeof__(self) weakSelf = self;
+	__weak AGACanvas *canvas = _canvas;
+	for (UIButton *button in _tools) {
+		BOOL shape = [button.accessibilityIdentifier isEqualToString:@"shape"];
+		if (!shape && ![button.accessibilityIdentifier isEqualToString:@"pen"]) continue;
+		NSMutableArray *actions = [NSMutableArray array];
+		__weak UIButton *weakButton = button;
+		for (NSArray *choice in shape ? AGAShapeChoices() : @[@[@"pencil", @"Pencil", @"pencil"], @[@"vector", @"Vector pen", @"point.topleft.down.curvedto.point.bottomright.up"]]) {
+			UIAction *action = [UIAction actionWithTitle:choice[1] image:[UIImage systemImageNamed:choice[2]] identifier:nil handler:^(UIAction *ignored) {
+				[weakSelf choose:choice[0] shape:shape from:weakButton];
+			}];
+			action.state = [choice[0] isEqual:shape ? canvas.shape : canvas.pen] ? UIMenuElementStateOn : UIMenuElementStateOff;
+			[actions addObject:action];
+		}
+		button.menu = [UIMenu menuWithTitle:shape ? @"Shape" : @"Pen" children:actions];
+		button.showsMenuAsPrimaryAction = NO;
+	}
+}
+
+- (void)choose:(NSString *)name shape:(BOOL)shape from:(UIButton *)button {
+	NSMutableDictionary *selected = _canvas.selected;
+	if (shape) {
+		_canvas.shape = name;
+		// a selected shape is changed in place, otherwise this is what gets drawn next
+		if ([selected[@"type"] isEqual:@"shape"] && ![selected[@"locked"] boolValue]) [_canvas setShape:name of:selected];
+		else [self pick:button];
+	} else {
+		_canvas.pen = name;
+		[self pick:button];
+	}
+	[self buildToolMenus];
+}
+
+- (void)askShapeOf:(NSMutableDictionary *)element at:(CGPoint)point {
+	UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Change shape" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+	for (NSArray *choice in AGAShapeChoices()) {
+		[sheet addAction:[UIAlertAction actionWithTitle:choice[1] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+			[self->_canvas setShape:choice[0] of:element];
+		}]];
+	}
+	[sheet addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+		self->_canvas.selected = element;
+		[self->_canvas removeSelected];
+	}]];
+	[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	sheet.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	sheet.popoverPresentationController.sourceView = _canvas;
+	sheet.popoverPresentationController.sourceRect = (CGRect){point, {1, 1}};
+	// the property or layer sheet may be open above the canvas
+	[(self.presentedViewController ?: self) presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)highlight:(NSString *)name {
+	for (UIButton *tool in _tools) tool.backgroundColor = [tool.accessibilityIdentifier isEqualToString:name] ? [UIColor colorWithWhite:1 alpha:0.14] : UIColor.clearColor;
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)first shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)second {
@@ -144,7 +221,14 @@
 	[super viewDidLayoutSubviews];
 	CGSize size = self.view.bounds.size;
 	_done.frame = CGRectMake(12, self.view.safeAreaInsets.top, 64, 44);
+	// narrower buttons on small screens, so all of them fit
+	CGFloat step = MIN(50, floor((size.width - 48) / _tools.count));
+	_toolbar.bounds = CGRectMake(0, 0, 32 + step * _tools.count, 60);
+	[_tools enumerateObjectsUsingBlock:^(UIButton *button, NSUInteger i, BOOL *stop) {
+		button.frame = CGRectMake(30 + i * step, 8, MIN(44, step), 44);
+	}];
 	_toolbar.center = CGPointMake(size.width / 2 + _toolbarOffset.x, size.height - 58 + _toolbarOffset.y);
+	_finish.frame = CGRectMake(size.width / 2 - 60, self.view.safeAreaInsets.top, 120, 44);
 	_fit.frame = CGRectMake(size.width - 112, self.view.safeAreaInsets.top, 100, 44);
 	[self applyZoom];
 	[_canvas setNeedsDisplay];
@@ -154,7 +238,7 @@
 	CGPoint move = [pan translationInView:self.view];
 	[pan setTranslation:CGPointZero inView:self.view];
 	CGSize size = self.view.bounds.size;
-	CGFloat limit = MAX(0, (size.width - 332) / 2);
+	CGFloat limit = MAX(0, (size.width - _toolbar.bounds.size.width) / 2);
 	_toolbarOffset.x = MIN(limit, MAX(-limit, _toolbarOffset.x + move.x));
 	_toolbarOffset.y = MIN(0, MAX(130 - size.height, _toolbarOffset.y + move.y));
 	[self.view setNeedsLayout];
@@ -162,8 +246,18 @@
 
 - (void)pick:(UIButton *)button {
 	NSString *name = button.accessibilityIdentifier;
-	if ([name isEqualToString:@"sliders"]) {
-		[AGAInspector presentFrom:self canvas:_canvas];
+	if ([name isEqualToString:@"sliders"] || [name isEqualToString:@"layers"]) {
+		[_canvas finishPath];
+		void (^show)(void) = ^{
+			if ([name isEqualToString:@"layers"]) {
+				__weak __typeof__(self) weakSelf = self;
+				[AGALayers presentFrom:self canvas:self->_canvas picked:^{ [weakSelf highlight:@"move"]; }];
+			} else {
+				[AGAInspector presentFrom:self canvas:self->_canvas];
+			}
+		};
+		if (self.presentedViewController) [self dismissViewControllerAnimated:YES completion:show];
+		else show();
 		return;
 	}
 	if ([name isEqualToString:@"picture"]) {
@@ -177,7 +271,7 @@
 		[self presentViewController:picker animated:YES completion:nil];
 		return;
 	}
-	for (UIButton *tool in _tools) tool.backgroundColor = tool == button ? [UIColor colorWithWhite:1 alpha:0.14] : UIColor.clearColor;
+	[self highlight:name];
 	_canvas.tool = name;
 }
 
@@ -312,6 +406,7 @@ static NSData *AGAShrink(UIImage *image) {
 }
 
 - (void)close {
+	[_canvas finishPath];
 	// from the presenter, so an open property sheet goes away too
 	[self.presentingViewController dismissViewControllerAnimated:YES completion:nil];
 }

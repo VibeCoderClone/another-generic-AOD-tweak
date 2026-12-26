@@ -30,6 +30,46 @@ static void agaAudio(BOOL on) {
 	}
 }
 
+#pragma mark - Paths
+
+// the star is stretched so its points touch all four sides
+static UIBezierPath *AGAShapePath(NSString *shape, CGRect bounds, CGFloat radius) {
+	if ([shape isEqual:@"circle"]) return [UIBezierPath bezierPathWithOvalInRect:bounds];
+	if (![shape isEqual:@"star"]) return [UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:radius];
+	UIBezierPath *path = [UIBezierPath bezierPath];
+	for (int i = 0; i < 10; i++) {
+		CGFloat angle = -M_PI_2 + i * M_PI / 5, reach = i % 2 ? 0.42 : 1;
+		CGPoint point = CGPointMake(cos(angle) * reach, sin(angle) * reach);
+		if (i) [path addLineToPoint:point];
+		else [path moveToPoint:point];
+	}
+	[path closePath];
+	CGRect box = path.bounds;
+	CGAffineTransform fit = CGAffineTransformMakeTranslation(bounds.origin.x, bounds.origin.y);
+	fit = CGAffineTransformScale(fit, bounds.size.width / box.size.width, bounds.size.height / box.size.height);
+	[path applyTransform:CGAffineTransformTranslate(fit, -box.origin.x, -box.origin.y)];
+	return path;
+}
+
+// each anchor is [x, y, handle x, handle y] as fractions of the frame. The handle
+// leads out of the anchor, the one leading in mirrors it
+static UIBezierPath *AGAVectorPath(NSArray *anchors, CGRect frame, BOOL closed) {
+	UIBezierPath *path = [UIBezierPath bezierPath];
+	CGPoint (^at)(NSArray *, CGFloat) = ^(NSArray *a, CGFloat side) {
+		return CGPointMake(frame.origin.x + ([a[0] doubleValue] + side * [a[2] doubleValue]) * frame.size.width,
+			frame.origin.y + ([a[1] doubleValue] + side * [a[3] doubleValue]) * frame.size.height);
+	};
+	NSUInteger count = anchors.count;
+	if (!count) return path;
+	[path moveToPoint:at(anchors[0], 0)];
+	for (NSUInteger i = 1; i < count + (closed ? 1 : 0); i++) {
+		NSArray *from = anchors[i - 1], *to = anchors[i % count];
+		[path addCurveToPoint:at(to, 0) controlPoint1:at(from, 1) controlPoint2:at(to, -1)];
+	}
+	if (closed) [path closePath];
+	return path;
+}
+
 #pragma mark - Element views
 
 // frames are downscaled and capped, because SpringBoard has little memory to spare
@@ -117,6 +157,9 @@ static UIImage *AGAGif(NSString *path) {
 	CGPoint _start;
 	CGRect _original;
 	BOOL _resizing, _dragging, _deleted;
+	// the unfinished vector path, anchors in canvas points
+	NSMutableArray<NSMutableArray *> *_path;
+	BOOL _placing, _closed;
 }
 
 static BOOL AGAIsLabel(NSDictionary *element) {
@@ -137,6 +180,9 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		_overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 		[self addSubview:_overlay];
 		_tool = @"move";
+		_shape = @"rect";
+		_pen = @"pencil";
+		_path = [NSMutableArray array];
 		_theme = [NSMutableDictionary dictionaryWithDictionary:@{@"color": @(AGA_CLOCK), @"time": AGAIsPad() ? @128 : @72, @"date": @15}];
 		[_theme addEntriesFromDictionary:saved];
 		_elements = [NSMutableArray array];
@@ -368,7 +414,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		[[self textOf:element] drawAtPoint:bounds.origin withAttributes:[self styleOf:element]];
 	} else if ([type isEqualToString:@"shape"]) {
 		[AGAColor([self value:@"color" of:element]) setFill];
-		[[UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:[self value:@"radius" of:element]] fill];
+		[AGAShapePath(element[@"shape"], bounds, [self value:@"radius" of:element]) fill];
 	} else if ([type isEqualToString:@"picture"]) {
 		if (element[@"media"]) return;
 		UIImage *image = [_images objectForKey:element[@"image"]];
@@ -378,7 +424,10 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		[element[@"text"] drawInRect:bounds withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:bounds.size.height / 1.2 weight:UIFontWeightSemibold], NSForegroundColorAttributeName: AGAColor([self value:@"color" of:element])}];
 	} else {
 		CGFloat spill = [self value:@"line" of:element];
-		[self strokePoints:element[@"points"] in:CGRectInset(bounds, spill, spill) width:spill color:AGAColor([self value:@"color" of:element])];
+		CGRect inner = CGRectInset(bounds, spill, spill);
+		UIColor *color = AGAColor([self value:@"color" of:element]);
+		if ([element[@"vector"] boolValue]) [self stylePen:AGAVectorPath(element[@"points"], inner, [element[@"closed"] boolValue]) width:spill color:color];
+		else [self strokePoints:element[@"points"] in:inner width:spill color:color];
 	}
 }
 
@@ -389,6 +438,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		for (NSValue *value in _stroke) [path addLineToPoint:value.CGPointValue];
 		[self stylePen:path width:5 color:AGAColor(AGA_GREEN)];
 	}
+	[self drawPath];
 	if (!_selected) return;
 	CGRect frame = CGRectInset([self frameOf:_selected], -4, -4);
 	UIBezierPath *outline = [UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:16];
@@ -399,6 +449,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	outline.lineWidth = 2;
 	[AGAColor(0x636366) setStroke];
 	[outline stroke];
+	// a locked layer shows its outline only
+	if ([_selected[@"locked"] boolValue]) return;
 	CGPoint corner = [self deletePoint];
 	[AGAColor(0x2c2c2e) setFill];
 	UIBezierPath *circle = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(corner.x - 14, corner.y - 14, 28, 28)];
@@ -427,6 +479,48 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[handle stroke];
 }
 
+// the unfinished vector path, with its anchors and handles
+- (void)drawPath {
+	if (!_path.count) return;
+	[self stylePen:AGAVectorPath(_path, CGRectMake(0, 0, 1, 1), NO) width:5 color:AGAColor(AGA_GREEN)];
+	for (NSArray *a in _path) {
+		CGPoint p = CGPointMake([a[0] doubleValue], [a[1] doubleValue]);
+		CGFloat x = [a[2] doubleValue], y = [a[3] doubleValue];
+		UIBezierPath *handle = [UIBezierPath bezierPath];
+		[handle moveToPoint:CGPointMake(p.x - x, p.y - y)];
+		[handle addLineToPoint:CGPointMake(p.x + x, p.y + y)];
+		[self stylePen:handle width:1 color:AGAColor(AGA_BLUE)];
+		[AGAColor(AGA_TEXT) setFill];
+		[[UIBezierPath bezierPathWithOvalInRect:CGRectMake(p.x - 5, p.y - 5, 10, 10)] fill];
+	}
+}
+
+- (void)finishPath {
+	if (!_path.count) return;
+	NSArray *anchors = [_path copy];
+	BOOL closed = _closed;
+	[_path removeAllObjects];
+	_closed = _placing = NO;
+	if (self.pathChanged) self.pathChanged(0);
+	[self setNeedsDisplay];
+	if (anchors.count < 2) return;
+	// the box holds the handles too, a bezier curve never leaves them
+	CGRect box = CGRectNull;
+	for (NSArray *a in anchors) {
+		for (int side = -1; side <= 1; side++) {
+			CGPoint p = CGPointMake([a[0] doubleValue] + side * [a[2] doubleValue], [a[1] doubleValue] + side * [a[3] doubleValue]);
+			box = CGRectUnion(box, (CGRect){p, CGSizeZero});
+		}
+	}
+	box.size = CGSizeMake(MAX(box.size.width, 1), MAX(box.size.height, 1));
+	NSMutableArray *points = [NSMutableArray array];
+	for (NSArray *a in anchors) {
+		[points addObject:@[@(([a[0] doubleValue] - box.origin.x) / box.size.width), @(([a[1] doubleValue] - box.origin.y) / box.size.height),
+			@([a[2] doubleValue] / box.size.width), @([a[3] doubleValue] / box.size.height)]];
+	}
+	[self add:@"pen" frame:box extra:@{@"points": points, @"vector": @YES, @"closed": @(closed)}];
+}
+
 - (void)stylePen:(UIBezierPath *)path width:(CGFloat)width color:(UIColor *)color {
 	path.lineWidth = width;
 	path.lineCapStyle = kCGLineCapRound;
@@ -447,7 +541,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 - (NSMutableDictionary *)elementAt:(CGPoint)point {
 	for (NSMutableDictionary *element in _elements.reverseObjectEnumerator) {
-		if ([element[@"hidden"] boolValue]) continue;
+		if ([element[@"hidden"] boolValue] || [element[@"locked"] boolValue]) continue;
 		UIView *view = [_views objectForKey:element];
 		if (view && CGRectContainsPoint(CGRectInset(view.bounds, -8, -8), [self convertPoint:point toView:view])) return element;
 	}
@@ -458,8 +552,9 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[self layoutIfNeeded];
 	_start = [touches.anyObject locationInView:self];
 	_dragging = NO;
+	BOOL locked = [_selected[@"locked"] boolValue];
 	CGPoint corner = _selected ? [self deletePoint] : CGPointZero;
-	_deleted = _selected && hypot(_start.x - corner.x, _start.y - corner.y) < 22;
+	_deleted = _selected && !locked && hypot(_start.x - corner.x, _start.y - corner.y) < 22;
 	if (_deleted) {
 		[_elements removeObjectIdenticalTo:_selected];
 		_selected = nil;
@@ -469,9 +564,21 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	// the resize handle works with any tool
 	CGRect selected = _selected ? [self frameOf:_selected] : CGRectNull;
 	CGPoint end = _selected ? [self corner:CGPointMake(CGRectGetMaxX(selected), CGRectGetMaxY(selected)) of:_selected] : CGPointZero;
-	_resizing = _selected && !AGAIsLabel(_selected) && hypot(_start.x - end.x, _start.y - end.y) < 30;
+	_resizing = _selected && !locked && !AGAIsLabel(_selected) && hypot(_start.x - end.x, _start.y - end.y) < 30;
 	if (_resizing) {
 		_original = selected;
+	} else if ([_tool isEqualToString:@"pen"] && [_pen isEqualToString:@"vector"]) {
+		_selected = nil;
+		NSArray *first = _path.firstObject;
+		if (_path.count > 1 && hypot(_start.x - [first[0] doubleValue], _start.y - [first[1] doubleValue]) < 22) {
+			// tapping the first anchor closes the path, the rest of this touch does nothing
+			_closed = _deleted = YES;
+			[self finishPath];
+			return;
+		}
+		_placing = YES;
+		[_path addObject:[@[@(_start.x), @(_start.y), @0, @0] mutableCopy]];
+		if (self.pathChanged) self.pathChanged(_path.count);
 	} else if ([_tool isEqualToString:@"pen"]) {
 		_selected = nil;
 		_stroke = [NSMutableArray arrayWithObject:[NSValue valueWithCGPoint:_start]];
@@ -488,7 +595,10 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	CGFloat dx = point.x - _start.x, dy = point.y - _start.y;
 	if (!_dragging && hypot(dx, dy) < 6 && !_stroke) return;
 	_dragging = YES;
-	if (_stroke) {
+	if (_placing) {
+		_path.lastObject[2] = @(dx);
+		_path.lastObject[3] = @(dy);
+	} else if (_stroke) {
 		[_stroke addObject:[NSValue valueWithCGPoint:point]];
 	} else if ((_resizing || [_tool isEqualToString:@"move"]) && _selected) {
 		CGRect frame = _original;
@@ -496,7 +606,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 			// measure the drag along the element's own sides
 			CGPoint local = CGPointApplyAffineTransform(CGPointMake(dx, dy), CGAffineTransformMakeRotation(-[self value:@"rot" of:_selected] * M_PI / 180));
 			frame.size = CGSizeMake(MAX(30, frame.size.width + local.x), MAX(30, frame.size.height + local.y));
-		} else {
+			if (AGALocksAspect(_selected)) frame.size.width = frame.size.height = MAX(frame.size.width, frame.size.height);
+		} else if (![_selected[@"locked"] boolValue]) {
 			frame = CGRectOffset(frame, dx, dy);
 		}
 		[self setFrame:frame of:_selected];
@@ -507,7 +618,10 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
 	if (_deleted) return;
 	CGPoint point = [touches.anyObject locationInView:self];
-	if (_resizing) {
+	if (_placing) {
+		_placing = NO;
+		[self setNeedsDisplay];
+	} else if (_resizing) {
 		if (_dragging) [self save];
 	} else if (_stroke) {
 		CGRect box = CGRectMake(_start.x, _start.y, 0, 0);
@@ -525,7 +639,14 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		// drag to draw, or tap for the default 180x120
 		CGRect frame = _dragging ? CGRectStandardize(CGRectMake(_start.x, _start.y, point.x - _start.x, point.y - _start.y)) : CGRectMake(point.x - 90, point.y - 60, 180, 120);
 		frame.size = CGSizeMake(MAX(30, frame.size.width), MAX(30, frame.size.height));
-		[self add:@"shape" frame:frame extra:nil];
+		NSDictionary *extra = @{@"shape": _shape};
+		if (AGALocksAspect(extra)) {
+			CGFloat side = _dragging ? MAX(frame.size.width, frame.size.height) : 120;
+			// grow away from where the drag started
+			frame = !_dragging ? CGRectMake(point.x - side / 2, point.y - side / 2, side, side)
+				: CGRectMake(point.x < _start.x ? _start.x - side : _start.x, point.y < _start.y ? _start.y - side : _start.y, side, side);
+		}
+		[self add:@"shape" frame:frame extra:extra];
 	} else if ([_tool isEqualToString:@"text"]) {
 		self.wantsText(point);
 	} else if (_dragging && _selected) {
@@ -541,26 +662,63 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	if (_dragging && _selected && !_stroke) [self setFrame:_original of:_selected];
 	_dragging = NO;
 	_stroke = nil;
+	if (_placing) {
+		_placing = NO;
+		[_path removeLastObject];
+		if (self.pathChanged) self.pathChanged(_path.count);
+	}
 	[self setNeedsDisplay];
 }
 
-// Hold an element with the Move tool to delete it
+// Hold a shape to change it, hold anything else with the Move tool to delete it
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
 	if (![gesture isKindOfClass:UILongPressGestureRecognizer.class]) return YES;
-	return [_tool isEqualToString:@"move"] && [self elementAt:[gesture locationInView:self]] != nil;
+	NSDictionary *element = [self elementAt:[gesture locationInView:self]];
+	if (!element) return NO;
+	return [_tool isEqualToString:@"move"] || ([_tool isEqualToString:@"shape"] && [element[@"type"] isEqual:@"shape"]);
 }
 
 - (void)held:(UILongPressGestureRecognizer *)press {
 	if (press.state != UIGestureRecognizerStateBegan) return;
 	NSMutableDictionary *element = [self elementAt:[press locationInView:self]];
 	if (!element) return;
+	[[UIImpactFeedbackGenerator new] impactOccurred];
+	if (self.wantsShapeMenu && [element[@"type"] isEqual:@"shape"]) {
+		_selected = element;
+		[self setNeedsDisplay];
+		self.wantsShapeMenu(element, [press locationInView:self]);
+		return;
+	}
 	[_elements removeObjectIdenticalTo:element];
 	_selected = nil;
-	[[UIImpactFeedbackGenerator new] impactOccurred];
+	[self save];
+}
+
+- (void)setPen:(NSString *)pen {
+	[self finishPath];
+	_pen = [pen copy];
+}
+
+- (void)setShape:(NSString *)shape of:(NSMutableDictionary *)element {
+	element[@"shape"] = shape;
+	if (AGALocksAspect(element)) {
+		CGRect frame = [self frameOf:element];
+		CGFloat side = MIN(frame.size.width, frame.size.height);
+		[self setFrame:CGRectMake(CGRectGetMidX(frame) - side / 2, CGRectGetMidY(frame) - side / 2, side, side) of:element];
+	}
+	[self save];
+}
+
+- (void)moveElement:(NSMutableDictionary *)element toIndex:(NSUInteger)index {
+	NSUInteger from = [_elements indexOfObjectIdenticalTo:element];
+	if (from == NSNotFound || index >= _elements.count) return;
+	[_elements removeObjectAtIndex:from];
+	[_elements insertObject:element atIndex:index];
 	[self save];
 }
 
 - (void)setTool:(NSString *)tool {
+	[self finishPath];
 	_tool = [tool copy];
 	if (![tool isEqualToString:@"move"]) _selected = nil;
 	[self setNeedsDisplay];
@@ -583,6 +741,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	NSMutableDictionary *copy = [_selected mutableCopy];
 	copy[@"x"] = @([copy[@"x"] doubleValue] + 16);
 	copy[@"y"] = @([copy[@"y"] doubleValue] + 16);
+	[copy removeObjectForKey:@"locked"];
 	[_elements addObject:copy];
 	_selected = copy;
 	[self save];

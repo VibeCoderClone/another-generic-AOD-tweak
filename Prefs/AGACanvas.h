@@ -7,6 +7,11 @@ static inline BOOL AGAIsPad(void) {
 }
 
 // Draws one theme. Elements are dictionaries: type, x (from the horizontal centre), y, w, h, plus text, image or points
+// squares and circles keep width and height equal
+static inline BOOL AGALocksAspect(NSDictionary *element) {
+	return [element[@"shape"] isEqual:@"square"] || [element[@"shape"] isEqual:@"circle"];
+}
+
 @interface AGACanvas : UIView
 @property (nonatomic, strong) NSMutableDictionary *theme;
 @property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *elements;
@@ -33,4 +38,18 @@ static inline BOOL AGAIsPad(void) {
 - (void)removeSelected;
 - (void)duplicateSelected;
 - (void)moveSelected:(NSInteger)step;
+// index counts from the back of the canvas
+- (void)moveElement:(NSMutableDictionary *)element toIndex:(NSUInteger)index;
+
+// what the Shape tool draws: "rect", "square", "circle" or "star"
+@property (nonatomic, copy) NSString *shape;
+- (void)setShape:(NSString *)shape of:(NSMutableDictionary *)element;
+// a shape was held, without a handler holding deletes it like anything else
+@property (nonatomic, copy) void (^wantsShapeMenu)(NSMutableDictionary *element, CGPoint point);
+
+// "pencil" draws freehand, "vector" places bezier anchors
+@property (nonatomic, copy) NSString *pen;
+// number of anchors in the unfinished vector path
+@property (nonatomic, copy) void (^pathChanged)(NSUInteger anchors);
+- (void)finishPath;
 @end

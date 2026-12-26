@@ -1,5 +1,28 @@
 #import "AGAInspector.h"
 
+// half height and undimmed, so the canvas stays visible and usable
+static void AGAPresentSheet(UIViewController *parent, UIViewController *content) {
+	UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:content];
+	navigation.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	UISheetPresentationController *sheet = navigation.sheetPresentationController;
+	sheet.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
+	sheet.largestUndimmedDetentIdentifier = UISheetPresentationControllerDetentIdentifierMedium;
+	sheet.prefersGrabberVisible = YES;
+	[parent presentViewController:navigation animated:YES completion:nil];
+}
+
+static NSString *AGAName(NSDictionary *element) {
+	NSDictionary *names = @{@"time": @"Clock", @"date": @"Date", @"shape": @"Shape", @"pen": @"Drawing", @"text": @"Text", @"picture": @"Photo"};
+	NSDictionary *shapes = @{@"rect": @"Rectangle", @"square": @"Square", @"circle": @"Circle", @"star": @"Star"};
+	NSString *type = element[@"type"];
+	if ([element[@"kind"] isEqual:@"video"]) return @"Video";
+	if ([element[@"kind"] isEqual:@"gif"]) return @"GIF";
+	if ([type isEqual:@"shape"]) return shapes[element[@"shape"] ?: @"rect"] ?: @"Shape";
+	if ([element[@"vector"] boolValue]) return @"Vector path";
+	if ([type isEqual:@"text"]) return [NSString stringWithFormat:@"Text: %@", element[@"text"]];
+	return names[type];
+}
+
 @implementation AGAInspector {
 	AGACanvas *_canvas;
 	// each group is @[title, rows], each row a dictionary
@@ -9,14 +32,7 @@
 + (void)presentFrom:(UIViewController *)parent canvas:(AGACanvas *)canvas {
 	AGAInspector *inspector = [[AGAInspector alloc] initWithStyle:UITableViewStyleInsetGrouped];
 	inspector->_canvas = canvas;
-	UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:inspector];
-	navigation.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-	// half height and undimmed, so the canvas stays visible and usable
-	UISheetPresentationController *sheet = navigation.sheetPresentationController;
-	sheet.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
-	sheet.largestUndimmedDetentIdentifier = UISheetPresentationControllerDetentIdentifierMedium;
-	sheet.prefersGrabberVisible = YES;
-	[parent presentViewController:navigation animated:YES completion:nil];
+	AGAPresentSheet(parent, inspector);
 }
 
 - (void)viewDidLoad {
@@ -45,12 +61,6 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 	return @{@"title": title, @"action": action};
 }
 
-- (NSString *)nameOf:(NSDictionary *)element {
-	NSDictionary *names = @{@"time": @"Clock", @"date": @"Date", @"shape": @"Shape", @"pen": @"Drawing", @"text": @"Text", @"picture": @"Photo"};
-	NSString *name = [element[@"kind"] isEqual:@"video"] ? @"Video" : ([element[@"kind"] isEqual:@"gif"] ? @"GIF" : names[element[@"type"]]);
-	return [element[@"type"] isEqual:@"text"] ? [NSString stringWithFormat:@"%@: %@", name, element[@"text"]] : name;
-}
-
 - (void)rebuild {
 	NSDictionary *element = _canvas.selected;
 	NSString *type = element[@"type"];
@@ -60,19 +70,20 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		self.title = @"Layers";
 		NSMutableArray *layers = [NSMutableArray array];
 		for (NSMutableDictionary *layer in _canvas.elements.reverseObjectEnumerator) {
-			NSString *title = [self nameOf:layer];
+			NSString *title = AGAName(layer);
 			if ([layer[@"hidden"] boolValue]) title = [title stringByAppendingString:@" (hidden)"];
 			[layers addObject:@{@"title": title, @"element": layer}];
 		}
 		[groups addObject:@[@"Tap one to edit it", layers]];
 		[groups addObject:@[@"Canvas", @[AGAAction(@"Reset clock and date", @"reset")]]];
 	} else {
-		self.title = [self nameOf:element];
+		self.title = AGAName(element);
 		[groups addObject:@[@"Position", @[AGANumber(@"X", @"x", -1000, 2000, 1), AGANumber(@"Y", @"y", -1000, 2000, 1)]]];
 		if (label) [groups addObject:@[@"Size", @[AGANumber(@"Font size", @"font", 8, 200, 1)]]];
 		else [groups addObject:@[@"Size", @[AGANumber(@"Width", @"w", 10, 2000, 1), AGANumber(@"Height", @"h", 10, 2000, 1)]]];
 		NSMutableArray *look = [NSMutableArray arrayWithArray:@[@{@"title": @"Hide element", @"toggle": @"hidden"}, AGANumber(@"Opacity %", @"alpha", 0, 100, 5), AGANumber(@"Rotation °", @"rot", -180, 180, 5)]];
-		if ([type isEqual:@"shape"] || [type isEqual:@"picture"]) [look addObject:AGANumber(@"Corner radius", @"radius", 0, 200, 2)];
+		BOOL round = [element[@"shape"] isEqual:@"circle"] || [element[@"shape"] isEqual:@"star"];
+		if (([type isEqual:@"shape"] && !round) || [type isEqual:@"picture"]) [look addObject:AGANumber(@"Corner radius", @"radius", 0, 200, 2)];
 		[groups addObject:@[@"Appearance", look]];
 		if (![type isEqual:@"picture"]) {
 			NSMutableArray *colors = [NSMutableArray array];
@@ -87,6 +98,15 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 			[groups addObject:@[@"Zoom inside frame", @[AGANumber(@"Zoom %", @"zoom", 100, 500, 10), AGANumber(@"Offset X", @"panX", -1000, 1000, 5), AGANumber(@"Offset Y", @"panY", -1000, 1000, 5)]]];
 			if (element[@"media"]) [groups addObject:@[@"Playback", @[AGANumber(@"Speed %", @"speed", 25, 200, 25)]]];
 		}
+		if ([type isEqual:@"shape"]) {
+			NSMutableArray *shapes = [NSMutableArray array];
+			for (NSArray *choice in @[@[@"rect", @"Rectangle"], @[@"square", @"Square"], @[@"circle", @"Circle"], @[@"star", @"Star"]]) {
+				[shapes addObject:@{@"title": choice[1], @"shape": choice[0]}];
+			}
+			[groups addObject:@[@"Shape", shapes]];
+		}
+		// the keyframe system is not built yet, this is where it goes
+		[groups addObject:@[@"Animation", @[@{@"title": @"Keyframes", @"detail": @"Coming soon"}]]];
 		[groups addObject:@[@"Layer", @[AGAAction(@"Bring forward", @"up"), AGAAction(@"Send backward", @"down"), AGAAction(@"Duplicate", @"copy"), AGAAction(@"Delete", @"delete")]]];
 		[groups addObject:@[@"", @[AGAAction(@"Show all layers", @"layers")]]];
 	}
@@ -123,6 +143,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 	} else {
 		element[key] = @(value);
 	}
+	if (AGALocksAspect(element) && ([key isEqual:@"w"] || [key isEqual:@"h"])) element[@"w"] = element[@"h"] = @(value);
 	[_canvas save];
 }
 
@@ -142,7 +163,13 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 	NSDictionary *row = _groups[path.section][1][path.row];
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
 	cell.textLabel.text = row[@"title"];
-	if (row[@"step"]) {
+	if (row[@"detail"]) {
+		cell.detailTextLabel.text = row[@"detail"];
+		cell.textLabel.textColor = UIColor.secondaryLabelColor;
+		cell.selectionStyle = UITableViewCellSelectionStyleNone;
+	} else if (row[@"shape"]) {
+		if ([row[@"shape"] isEqual:_canvas.selected[@"shape"] ?: @"rect"]) cell.accessoryType = UITableViewCellAccessoryCheckmark;
+	} else if (row[@"step"]) {
 		double value = [self current:row[@"key"]];
 		cell.textLabel.text = [NSString stringWithFormat:@"%@   %.0f", row[@"title"], value];
 		UIStepper *stepper = [UIStepper new];
@@ -193,6 +220,8 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 	if (row[@"element"]) {
 		_canvas.tool = @"move";
 		_canvas.selected = row[@"element"];
+	} else if (row[@"shape"]) {
+		[_canvas setShape:row[@"shape"] of:_canvas.selected];
 	} else if (row[@"color"]) {
 		[self set:@"color" to:[row[@"color"] doubleValue]];
 	} else if (row[@"step"]) {
@@ -218,6 +247,112 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		_canvas.selected = nil;
 	}
 	[self rebuild];
+}
+
+@end
+
+#pragma mark - Layers
+
+@interface AGALayers () <UITableViewDragDelegate>
+@end
+
+@implementation AGALayers {
+	AGACanvas *_canvas;
+	void (^_picked)(void);
+}
+
++ (void)presentFrom:(UIViewController *)parent canvas:(AGACanvas *)canvas picked:(void (^)(void))picked {
+	AGALayers *layers = [[AGALayers alloc] initWithStyle:UITableViewStyleInsetGrouped];
+	layers->_canvas = canvas;
+	layers->_picked = picked;
+	AGAPresentSheet(parent, layers);
+}
+
+- (void)viewDidLoad {
+	[super viewDidLoad];
+	self.title = @"Layers";
+	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
+	self.tableView.dragDelegate = self;
+	self.tableView.dragInteractionEnabled = YES;
+	__weak __typeof__(self) weakSelf = self;
+	_canvas.saved = ^{ [weakSelf.tableView reloadData]; };
+}
+
+- (void)close {
+	[self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+	[super viewWillDisappear:animated];
+	_canvas.saved = nil;
+}
+
+// the front layer is listed first
+- (NSMutableDictionary *)layerAt:(NSInteger)row {
+	return _canvas.elements[_canvas.elements.count - 1 - row];
+}
+
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+	return _canvas.elements.count;
+}
+
+- (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
+	return @"Hold and drag to reorder, swipe to delete.";
+}
+
+- (UIButton *)toggle:(NSString *)key of:(NSMutableDictionary *)element on:(NSString *)on off:(NSString *)off x:(CGFloat)x {
+	UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+	button.frame = CGRectMake(x, 0, 44, 44);
+	[button setImage:[UIImage systemImageNamed:[element[key] boolValue] ? on : off] forState:UIControlStateNormal];
+	button.accessibilityLabel = key;
+	__weak AGACanvas *canvas = _canvas;
+	[button addAction:[UIAction actionWithHandler:^(UIAction *action) {
+		element[key] = @(![element[key] boolValue]);
+		[canvas save];
+	}] forControlEvents:UIControlEventTouchUpInside];
+	return button;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+	NSMutableDictionary *element = [self layerAt:path.row];
+	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+	cell.textLabel.text = AGAName(element);
+	if (element == _canvas.selected) cell.textLabel.textColor = self.view.tintColor;
+	UIView *toggles = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 88, 44)];
+	[toggles addSubview:[self toggle:@"locked" of:element on:@"lock.fill" off:@"lock.open" x:0]];
+	[toggles addSubview:[self toggle:@"hidden" of:element on:@"eye.slash" off:@"eye" x:44]];
+	cell.accessoryView = toggles;
+	return cell;
+}
+
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+	[table deselectRowAtIndexPath:path animated:YES];
+	_canvas.tool = @"move";
+	_canvas.selected = [self layerAt:path.row];
+	if (_picked) _picked();
+	[table reloadData];
+}
+
+- (NSArray<UIDragItem *> *)tableView:(UITableView *)table itemsForBeginningDragSession:(id<UIDragSession>)session atIndexPath:(NSIndexPath *)path {
+	return @[[[UIDragItem alloc] initWithItemProvider:[NSItemProvider new]]];
+}
+
+- (BOOL)tableView:(UITableView *)table canMoveRowAtIndexPath:(NSIndexPath *)path {
+	return YES;
+}
+
+- (void)tableView:(UITableView *)table moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to {
+	[_canvas moveElement:[self layerAt:from.row] toIndex:_canvas.elements.count - 1 - to.row];
+}
+
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)table trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)path {
+	NSMutableDictionary *element = [self layerAt:path.row];
+	UIContextualAction *remove = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Delete" handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
+		self->_canvas.selected = element;
+		done(YES);
+		[self->_canvas removeSelected];
+	}];
+	return [UISwipeActionsConfiguration configurationWithActions:@[remove]];
 }
 
 @end
