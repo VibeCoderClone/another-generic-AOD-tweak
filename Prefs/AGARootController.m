@@ -34,6 +34,15 @@
 }
 @end
 
+#pragma mark - Row icon
+
+#define AGA_ROW_ICON 24
+
+// a bare glyph, coloured by the tintColor of the image view showing it
+static UIImage *AGARowIcon(NSString *name) {
+	return [AGAIcon(name, AGA_ROW_ICON, UIColor.blackColor, 1.8) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
 #pragma mark - Slider cell
 
 @interface AGASliderCell : UITableViewCell
@@ -87,6 +96,7 @@
 		all.translatesAutoresizingMaskIntoConstraints = NO;
 		[self.contentView addSubview:all];
 		_icon = [[UIImageView alloc] initWithImage:icon];
+		_icon.tintColor = UIColor.labelColor;
 		_icon.translatesAutoresizingMaskIntoConstraints = NO;
 		[self.contentView addSubview:_icon];
 		_gap = [all.leadingAnchor constraintEqualToAnchor:_icon.trailingAnchor constant:16];
@@ -95,6 +105,9 @@
 			[_icon.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
 			[_icon.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
 			_gap,
+			// fixed size, or the stack view's layout can stretch the glyph
+			[_icon.widthAnchor constraintEqualToConstant:AGA_ROW_ICON],
+			[_icon.heightAnchor constraintEqualToConstant:AGA_ROW_ICON],
 			[all.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
 			[all.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:8],
 			[all.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-6],
@@ -106,7 +119,7 @@
 - (void)layoutSubviews {
 	CGFloat margin = self.contentView.directionalLayoutMargins.leading;
 	_gap.constant = margin;
-	self.separatorInset = UIEdgeInsetsMake(0, margin * 2 + 29, 0, 0);
+	self.separatorInset = UIEdgeInsetsMake(0, margin * 2 + AGA_ROW_ICON, 0, 0);
 	[super layoutSubviews];
 }
 - (void)changed:(UISlider *)slider {
@@ -163,6 +176,7 @@
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
 	cell.selectionStyle = UITableViewCellSelectionStyleNone;
 	cell.imageView.image = icon;
+	cell.imageView.tintColor = UIColor.labelColor;
 	cell.textLabel.text = title;
 	cell.textLabel.numberOfLines = 0;
 	cell.detailTextLabel.text = subtitle;
@@ -186,6 +200,7 @@
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.selectionStyle = UITableViewCellSelectionStyleNone;
 	cell.imageView.image = icon;
+	cell.imageView.tintColor = UIColor.labelColor;
 	cell.textLabel.text = title;
 	UIDatePicker *picker = [UIDatePicker new];
 	picker.datePickerMode = UIDatePickerModeTime;
@@ -216,33 +231,34 @@
 	AGASet([key stringByAppendingString:@"Minute"], @(minutes % 60));
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
-	if (path.section == 0) return [self switchCell:@"Enabled" icon:AGATile(@"power", AGA_GREEN) subtitle:nil key:@"enabled" fallback:YES];
+	if (path.section == 0) return [self switchCell:@"Enabled" icon:AGARowIcon(@"power") subtitle:nil key:@"enabled" fallback:YES];
 	if (path.section == 1) {
 		switch (path.row) {
 			case 0: {
 				// a 60 Hz panel can't slow down, there this only limits how often it is redrawn
 				BOOL proMotion = UIScreen.mainScreen.maximumFramesPerSecond > 60;
-				return [[AGASliderCell alloc] initWithIcon:AGATile(@"activity", AGA_BLUE_FILL) title:@"Lower Hz" subtitle:proMotion ? @"Cap on AOD, screen minimum applies" : @"Redraw cap, panel stays 60 Hz, 60 is off" key:@"lowerHz" format:@"%d Hz" min:1 max:proMotion ? 120 : 60 fallback:proMotion ? 1 : 60];
+				return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"activity") title:@"Lower Hz" subtitle:proMotion ? @"Cap on AOD, screen minimum applies" : @"Redraw cap, panel stays 60 Hz, 60 is off" key:@"lowerHz" format:@"%d Hz" min:1 max:proMotion ? 120 : 60 fallback:proMotion ? 1 : 60];
 			}
-			case 1: return [[AGASliderCell alloc] initWithIcon:AGATile(@"film", AGA_BLUE_FILL) title:@"Lower FPS" subtitle:@"Redraw limit on AOD, 60 is off" key:@"lowerFps" format:@"%d fps" min:1 max:60 fallback:60];
-			case 2: return [self switchCell:@"Turn on Low Power Mode" icon:AGATile(@"zap", AGA_ORANGE) subtitle:@"When on AOD" key:@"lowPower" fallback:NO];
-			case 3: return [self switchCell:@"Stop Face ID scanning" icon:AGATile(@"scan-face", AGA_GREEN) subtitle:@"When on AOD" key:@"disableFaceID" fallback:NO];
-			case 4: return [self switchCell:@"Hide AssistiveTouch" icon:AGATile(@"circle-dot", AGA_GRAY) subtitle:@"When on AOD" key:@"hideAssistiveTouch" fallback:YES];
-			case 5: return [self switchCell:@"Anti Burn-in™" icon:AGATile(@"shield", AGA_RED) subtitle:nil key:@"antiBurnIn" fallback:NO];
-			case 6: return [[AGASliderCell alloc] initWithIcon:AGATile(@"sun-dim", AGA_ORANGE) title:@"Dim screen" subtitle:nil key:@"dim" format:@"%d%%" min:0 max:100 fallback:20];
-			case 7: return [self switchCell:@"Pocket detection" icon:AGATile(@"smartphone", AGA_PURPLE) subtitle:@"Screen off when covered or face down" key:@"pocketDetection" fallback:NO];
-			case 8: return [[AGASliderCell alloc] initWithIcon:AGATile(@"battery-low", AGA_PINK) title:@"Low battery cutoff" subtitle:@"No AOD below this level, 0 is off" key:@"batteryCutoff" format:@"%d%%" min:0 max:100 fallback:0];
-			case 9: return [self switchCell:@"Quiet hours" icon:AGATile(@"moon", AGA_PURPLE) subtitle:@"No AOD during these hours" key:@"quietHours" fallback:NO];
-			case 10: return [self timeCell:@"Quiet from" icon:AGATile(@"sunset", AGA_PURPLE) key:@"quietStart" fallback:23];
-			default: return [self timeCell:@"Quiet until" icon:AGATile(@"sunrise", AGA_PURPLE) key:@"quietEnd" fallback:7];
+			case 1: return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"film") title:@"Lower FPS" subtitle:@"Redraw limit on AOD, 60 is off" key:@"lowerFps" format:@"%d fps" min:1 max:60 fallback:60];
+			case 2: return [self switchCell:@"Turn on Low Power Mode" icon:AGARowIcon(@"zap") subtitle:@"When on AOD" key:@"lowPower" fallback:NO];
+			case 3: return [self switchCell:@"Stop Face ID scanning" icon:AGARowIcon(@"scan-face") subtitle:@"When on AOD" key:@"disableFaceID" fallback:NO];
+			case 4: return [self switchCell:@"Hide AssistiveTouch" icon:AGARowIcon(@"circle-dot") subtitle:@"When on AOD" key:@"hideAssistiveTouch" fallback:YES];
+			case 5: return [self switchCell:@"Anti Burn-in™" icon:AGARowIcon(@"shield") subtitle:nil key:@"antiBurnIn" fallback:NO];
+			case 6: return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"sun-dim") title:@"Dim screen" subtitle:nil key:@"dim" format:@"%d%%" min:0 max:100 fallback:20];
+			case 7: return [self switchCell:@"Pocket detection" icon:AGARowIcon(@"smartphone") subtitle:@"Screen off when covered or face down" key:@"pocketDetection" fallback:NO];
+			case 8: return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"battery-low") title:@"Low battery cutoff" subtitle:@"No AOD below this level, 0 is off" key:@"batteryCutoff" format:@"%d%%" min:0 max:100 fallback:0];
+			case 9: return [self switchCell:@"Quiet hours" icon:AGARowIcon(@"moon") subtitle:@"No AOD during these hours" key:@"quietHours" fallback:NO];
+			case 10: return [self timeCell:@"Quiet from" icon:AGARowIcon(@"sunset") key:@"quietStart" fallback:23];
+			default: return [self timeCell:@"Quiet until" icon:AGARowIcon(@"sunrise") key:@"quietEnd" fallback:7];
 		}
 	}
-	if (path.section == 2) return [self switchCell:@"Scripting (Lua)" icon:AGATile(@"code", AGA_BLUE_FILL) subtitle:@"Themes don't run scripts yet" key:@"scripting" fallback:NO];
-	if (path.row == 4) return [self switchCell:@"Enable Logging" icon:AGATile(@"scroll-text", AGA_GRAY) subtitle:@"Verbose, for bug reports" key:@"logging" fallback:NO];
+	if (path.section == 2) return [self switchCell:@"Scripting (Lua)" icon:AGARowIcon(@"code") subtitle:@"Themes don't run scripts yet" key:@"scripting" fallback:NO];
+	if (path.row == 4) return [self switchCell:@"Enable Logging" icon:AGARowIcon(@"scroll-text") subtitle:@"Verbose, for bug reports" key:@"logging" fallback:NO];
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.textLabel.text = @[@"Dump log", @"Dump sysinfo", @"View verbose log", @"Wipe log"][path.row];
-	cell.imageView.image = AGATile(@[@"share", @"cpu", @"file-text", @"trash-2"][path.row], path.row == 3 ? AGA_PINK : AGA_GRAY);
+	cell.imageView.image = AGARowIcon(@[@"share", @"cpu", @"file-text", @"trash-2"][path.row]);
 	cell.textLabel.textColor = path.row == 3 ? UIColor.systemRedColor : UIColor.systemBlueColor;
+	cell.imageView.tintColor = cell.textLabel.textColor;
 	cell.accessibilityTraits = UIAccessibilityTraitButton;
 	return cell;
 }
