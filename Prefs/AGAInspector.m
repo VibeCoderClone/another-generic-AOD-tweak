@@ -25,7 +25,7 @@ static NSString *AGAName(NSDictionary *element) {
 
 @implementation AGAInspector {
 	AGACanvas *_canvas;
-	// each group is @[title, rows], each row a dictionary
+	// each group is @[title, rows] or @[title, rows, footer], each row a dictionary
 	NSArray<NSArray *> *_groups;
 }
 
@@ -72,6 +72,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		for (NSMutableDictionary *layer in _canvas.elements.reverseObjectEnumerator) {
 			NSString *title = AGAName(layer);
 			if ([layer[@"hidden"] boolValue]) title = [title stringByAppendingString:@" (hidden)"];
+			if ([_canvas maskOf:layer]) title = [title stringByAppendingString:@" (masked)"];
 			[layers addObject:@{@"title": title, @"element": layer}];
 		}
 		[groups addObject:@[@"Tap one to edit it", layers]];
@@ -96,7 +97,11 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		if ([type isEqual:@"pen"]) [groups addObject:@[@"Stroke", @[AGANumber(@"Line width", @"line", 1, 40, 1)]]];
 		if ([type isEqual:@"picture"]) {
 			[groups addObject:@[@"Zoom inside frame", @[AGANumber(@"Zoom %", @"zoom", 100, 500, 10), AGANumber(@"Offset X", @"panX", -1000, 1000, 5), AGANumber(@"Offset Y", @"panY", -1000, 1000, 5)]]];
-			if (element[@"media"]) [groups addObject:@[@"Playback", @[AGANumber(@"Speed %", @"speed", 25, 200, 25)]]];
+			if (element[@"media"]) {
+				NSMutableArray *playback = [NSMutableArray arrayWithObject:AGANumber(@"Speed %", @"speed", 25, 200, 25)];
+				if ([element[@"kind"] isEqual:@"video"]) [playback addObject:@{@"title": @"Volume", @"slider": @"volume"}];
+				[groups addObject:@[@"Playback", playback]];
+			}
 		}
 		if ([type isEqual:@"shape"]) {
 			NSMutableArray *shapes = [NSMutableArray array];
@@ -105,6 +110,9 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 			}
 			[groups addObject:@[@"Shape", shapes]];
 		}
+		BOOL bottom = [_canvas.elements indexOfObjectIdenticalTo:(NSMutableDictionary *)element] == 0;
+		[groups addObject:@[@"Masking", @[bottom ? @{@"title": @"Clip to layer below", @"detail": @"No layer below"} : @{@"title": @"Clip to layer below", @"toggle": @"clip"}],
+			@"Shows this layer only inside the shape of the layer under it."]];
 		// the keyframe system is not built yet, this is where it goes
 		[groups addObject:@[@"Animation", @[@{@"title": @"Keyframes", @"detail": @"Coming soon"}]]];
 		[groups addObject:@[@"Layer", @[AGAAction(@"Bring forward", @"up"), AGAAction(@"Send backward", @"down"), AGAAction(@"Duplicate", @"copy"), AGAAction(@"Delete", @"delete")]]];
@@ -159,11 +167,43 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 	return _groups[section][0];
 }
 
+- (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
+	return _groups[section].count > 2 ? _groups[section][2] : nil;
+}
+
+- (CGFloat)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)path {
+	return _groups[path.section][1][path.row][@"element"] ? 56 : UITableViewAutomaticDimension;
+}
+
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
 	NSDictionary *row = _groups[path.section][1][path.row];
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
 	cell.textLabel.text = row[@"title"];
-	if (row[@"detail"]) {
+	if (row[@"element"]) {
+		cell.imageView.image = [_canvas thumbnailOf:row[@"element"] side:44];
+		if ([_canvas maskOf:row[@"element"]]) cell.indentationLevel = 2;
+	} else if (row[@"slider"]) {
+		NSString *key = row[@"slider"], *title = row[@"title"];
+		NSMutableDictionary *element = _canvas.selected;
+		UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 180, 34)];
+		slider.maximumValue = 100;
+		slider.value = [_canvas value:key of:element];
+		slider.accessibilityLabel = title;
+		cell.textLabel.text = [NSString stringWithFormat:@"%@ %.0f%%", title, slider.value];
+		cell.selectionStyle = UITableViewCellSelectionStyleNone;
+		cell.accessoryView = slider;
+		__weak AGACanvas *canvas = _canvas;
+		__weak UITableViewCell *weakCell = cell;
+		// heard while dragging, saved on release, because saving rebuilds this table
+		[slider addAction:[UIAction actionWithHandler:^(UIAction *action) {
+			UISlider *sender = (UISlider *)action.sender;
+			element[key] = @(lroundf(sender.value));
+			weakCell.textLabel.text = [NSString stringWithFormat:@"%@ %ld%%", title, lroundf(sender.value)];
+			[canvas setNeedsDisplay];
+			if (!sender.isTracking) [canvas save];
+		}] forControlEvents:UIControlEventValueChanged];
+		[slider addAction:[UIAction actionWithHandler:^(UIAction *action) { [canvas save]; }] forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+	} else if (row[@"detail"]) {
 		cell.detailTextLabel.text = row[@"detail"];
 		cell.textLabel.textColor = UIColor.secondaryLabelColor;
 		cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -274,6 +314,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
 	self.tableView.dragDelegate = self;
 	self.tableView.dragInteractionEnabled = YES;
+	self.tableView.rowHeight = 56;
 	__weak __typeof__(self) weakSelf = self;
 	_canvas.saved = ^{ [weakSelf.tableView reloadData]; };
 }
@@ -297,7 +338,7 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 }
 
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
-	return @"Hold and drag to reorder, swipe to delete.";
+	return @"Hold and drag to reorder. Swipe left to delete, right to mask with the layer below.";
 }
 
 - (UIButton *)toggle:(NSString *)key of:(NSMutableDictionary *)element on:(NSString *)on off:(NSString *)off x:(CGFloat)x {
@@ -317,6 +358,9 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 	NSMutableDictionary *element = [self layerAt:path.row];
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.textLabel.text = AGAName(element);
+	cell.imageView.image = [_canvas thumbnailOf:element side:44];
+	// masked layers sit indented over the one that masks them
+	if ([_canvas maskOf:element]) cell.indentationLevel = 2;
 	if (element == _canvas.selected) cell.textLabel.textColor = self.view.tintColor;
 	UIView *toggles = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 88, 44)];
 	[toggles addSubview:[self toggle:@"locked" of:element on:@"lock" off:@"lock-open" x:0]];
@@ -343,6 +387,20 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 
 - (void)tableView:(UITableView *)table moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to {
 	[_canvas moveElement:[self layerAt:from.row] toIndex:_canvas.elements.count - 1 - to.row];
+}
+
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)table leadingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)path {
+	NSMutableDictionary *element = [self layerAt:path.row];
+	// the last row is the bottom layer, nothing is under it
+	if (path.row == (NSInteger)_canvas.elements.count - 1) return [UISwipeActionsConfiguration configurationWithActions:@[]];
+	BOOL masked = [element[@"clip"] boolValue];
+	UIContextualAction *mask = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:masked ? @"Unmask" : @"Mask" handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
+		element[@"clip"] = @(!masked);
+		done(YES);
+		[self->_canvas save];
+	}];
+	mask.backgroundColor = AGAColor(AGA_BLUE_FILL);
+	return [UISwipeActionsConfiguration configurationWithActions:@[mask]];
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)table trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)path {

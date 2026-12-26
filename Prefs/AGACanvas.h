@@ -32,6 +32,10 @@ static inline BOOL AGALocksAspect(NSDictionary *element) {
 @property (nonatomic, strong) NSMutableDictionary *selected;
 @property (nonatomic, copy) void (^saved)(void);
 - (CGRect)frameOf:(NSDictionary *)element;
+// the layer this one is clipped to ("clip"), nil when it isn't masked
+- (NSDictionary *)maskOf:(NSDictionary *)element;
+// one layer on a grey and white chequerboard, which marks what is transparent
+- (UIImage *)thumbnailOf:(NSDictionary *)element side:(CGFloat)side;
 - (void)setFrame:(CGRect)frame of:(NSMutableDictionary *)element;
 // the value in use, including the default when the element has none of its own
 - (double)value:(NSString *)key of:(NSDictionary *)element;

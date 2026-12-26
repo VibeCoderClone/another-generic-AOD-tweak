@@ -206,9 +206,9 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (void)reset {
-	[_elements filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *element, NSDictionary *bindings) {
-		return !AGAIsLabel(element);
-	}]];
+	for (NSMutableDictionary *element in [_elements copy]) {
+		if (AGAIsLabel(element)) [self drop:element];
+	}
 	[_theme removeObjectForKey:@"hasClock"];
 	_selected = nil;
 	[self addDefaults];
@@ -228,7 +228,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 - (double)value:(NSString *)key of:(NSDictionary *)element {
 	if (element[key]) return [element[key] doubleValue];
 	NSString *type = element[@"type"];
-	if ([key isEqual:@"alpha"] || [key isEqual:@"zoom"] || [key isEqual:@"speed"]) return 100;
+	if ([key isEqual:@"alpha"] || [key isEqual:@"zoom"] || [key isEqual:@"speed"] || [key isEqual:@"volume"]) return 100;
 	if ([key isEqual:@"radius"]) return 12;
 	if ([key isEqual:@"line"]) return 5;
 	if ([key isEqual:@"font"]) return AGAIsLabel(element) ? [_theme[type] doubleValue] : [element[@"h"] doubleValue] / 1.2;
@@ -316,7 +316,9 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 			[_views setObject:view forKey:element];
 			[self place:element in:view];
 		}
-		[self update:view];
+		NSDictionary *mask = [self maskOf:element];
+		// lower layers come first, so the mask's view is already up to date
+		[self update:view maskedBy:mask ? [_views objectForKey:mask] : nil];
 		// only reorder when needed, or layout would keep scheduling itself
 		if (index >= self.subviews.count || self.subviews[index] != view) [self insertSubview:view atIndex:index];
 		index++;
@@ -384,7 +386,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	return CGRectMake(CGRectGetMidX(bounds) - size.width / 2 + [self value:@"panX" of:element], CGRectGetMidY(bounds) - size.height / 2 + [self value:@"panY" of:element], size.width, size.height);
 }
 
-- (void)update:(AGAElementView *)view {
+- (void)update:(AGAElementView *)view maskedBy:(AGAElementView *)base {
 	NSDictionary *element = view.element;
 	CGRect frame = [self frameOf:element];
 	// pen strokes are wider than their points, so leave room for them
@@ -394,18 +396,108 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	view.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
 	view.transform = CGAffineTransformMakeRotation([self value:@"rot" of:element] * M_PI / 180);
 	view.alpha = [self value:@"alpha" of:element] / 100;
-	view.hidden = [element[@"hidden"] boolValue];
+	// hiding a mask hides what it masks
+	view.hidden = [element[@"hidden"] boolValue] || base.hidden;
 	view.layer.cornerRadius = [element[@"type"] isEqual:@"picture"] ? [self value:@"radius" of:element] : 0;
 	view.media.frame = [self contentOf:element in:view.bounds];
 	if ([view.media isKindOfClass:AGAVideoView.class]) {
 		AVQueuePlayer *player = ((AGAVideoView *)view.media).player;
+		player.volume = [self value:@"volume" of:element] / 100;
 		float rate = view.hidden ? 0 : [self value:@"speed" of:element] / 100;
 		if (player.rate != rate) player.rate = rate;
 	} else if (view.media) {
 		UIImageView *gif = (UIImageView *)view.media;
 		gif.layer.speed = [self value:@"speed" of:element] / 100;
 	}
+	[self mask:view with:base];
 	[view setNeedsDisplay];
+}
+
+// The mask is a second copy of the lower layer's outline, only its alpha counts.
+// It lives inside the masked view, so its place is worked out in that view's space
+- (void)mask:(AGAElementView *)view with:(AGAElementView *)base {
+	if (!base) {
+		view.maskView = nil;
+		return;
+	}
+	AGAElementView *mask = (AGAElementView *)view.maskView;
+	if (!mask) {
+		mask = [AGAElementView new];
+		mask.canvas = self;
+		mask.opaque = NO;
+		mask.clipsToBounds = YES;
+		view.maskView = mask;
+	}
+	mask.element = base.element;
+	// a video or GIF has nothing to draw, its whole box is the mask
+	mask.backgroundColor = base.element[@"media"] ? UIColor.blackColor : UIColor.clearColor;
+	mask.layer.cornerRadius = base.layer.cornerRadius;
+	mask.alpha = base.alpha;
+	double turn = [self value:@"rot" of:view.element] * M_PI / 180;
+	CGPoint offset = CGPointApplyAffineTransform(CGPointMake(base.center.x - view.center.x, base.center.y - view.center.y), CGAffineTransformMakeRotation(-turn));
+	mask.transform = CGAffineTransformIdentity;
+	mask.bounds = base.bounds;
+	mask.center = CGPointMake(CGRectGetMidX(view.bounds) + offset.x, CGRectGetMidY(view.bounds) + offset.y);
+	mask.transform = CGAffineTransformMakeRotation([self value:@"rot" of:base.element] * M_PI / 180 - turn);
+	[mask setNeedsDisplay];
+}
+
+// the nearest unmasked layer below. The bottom layer can't be masked
+- (NSDictionary *)maskOf:(NSDictionary *)element {
+	if (![element[@"clip"] boolValue]) return nil;
+	NSUInteger index = [_elements indexOfObjectIdenticalTo:(NSMutableDictionary *)element];
+	if (index == NSNotFound) return nil;
+	while (index--) {
+		if (!index || ![_elements[index][@"clip"] boolValue]) return _elements[index];
+	}
+	return nil;
+}
+
+// layers masked by a deleted one are released, so they don't jump to whatever is further down
+- (void)drop:(NSMutableDictionary *)element {
+	NSUInteger index = [_elements indexOfObjectIdenticalTo:element];
+	if (index == NSNotFound) return;
+	if (![self maskOf:element]) {
+		for (NSUInteger i = index + 1; i < _elements.count && [_elements[i][@"clip"] boolValue]; i++) [_elements[i] removeObjectForKey:@"clip"];
+	}
+	[_elements removeObjectAtIndex:index];
+}
+
+- (UIImage *)thumbnailOf:(NSDictionary *)element side:(CGFloat)side {
+	CGFloat spill = [element[@"type"] isEqual:@"pen"] ? [self value:@"line" of:element] : 0;
+	CGSize size = [self frameOf:element].size;
+	CGRect bounds = CGRectMake(0, 0, MAX(1, size.width + spill * 2), MAX(1, size.height + spill * 2));
+	CGFloat turn = [self value:@"rot" of:element] * M_PI / 180;
+	CGRect turned = CGRectApplyAffineTransform(bounds, CGAffineTransformMakeRotation(turn));
+	// a margin, so the chequerboard shows around even a solid rectangle
+	CGFloat scale = (side - 10) / MAX(turned.size.width, turned.size.height);
+	return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+		CGRect all = CGRectMake(0, 0, side, side);
+		[[UIBezierPath bezierPathWithRoundedRect:all cornerRadius:6] addClip];
+		[UIColor.whiteColor setFill];
+		UIRectFill(all);
+		[AGAColor(0x8e8e93) setFill];
+		CGFloat square = side / 8;
+		for (int row = 0; row < 8; row++) {
+			for (int column = row % 2; column < 8; column += 2) UIRectFill(CGRectMake(column * square, row * square, square, square));
+		}
+		CGContextRef graphics = context.CGContext;
+		CGContextTranslateCTM(graphics, side / 2, side / 2);
+		CGContextScaleCTM(graphics, scale, scale);
+		CGContextRotateCTM(graphics, turn);
+		CGContextTranslateCTM(graphics, -bounds.size.width / 2, -bounds.size.height / 2);
+		CGContextClipToRect(graphics, bounds);
+		CGContextSetAlpha(graphics, [self value:@"alpha" of:element] / 100);
+		CGContextBeginTransparencyLayer(graphics, NULL);
+		if ([element[@"type"] isEqual:@"picture"]) {
+			// videos and GIFs show their poster
+			[[UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:[self value:@"radius" of:element]] addClip];
+			[[UIImage imageWithData:element[@"image"]] drawInRect:[self contentOf:element in:bounds]];
+		} else {
+			[self drawElement:element in:bounds];
+		}
+		CGContextEndTransparencyLayer(graphics);
+	}];
 }
 
 - (void)drawElement:(NSDictionary *)element in:(CGRect)bounds {
@@ -543,7 +635,11 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	for (NSMutableDictionary *element in _elements.reverseObjectEnumerator) {
 		if ([element[@"hidden"] boolValue] || [element[@"locked"] boolValue]) continue;
 		UIView *view = [_views objectForKey:element];
-		if (view && CGRectContainsPoint(CGRectInset(view.bounds, -8, -8), [self convertPoint:point toView:view])) return element;
+		if (!view || view.hidden || !CGRectContainsPoint(CGRectInset(view.bounds, -8, -8), [self convertPoint:point toView:view])) continue;
+		NSDictionary *mask = [self maskOf:element];
+		UIView *base = mask ? [_views objectForKey:mask] : nil;
+		if (base && !CGRectContainsPoint(CGRectInset(base.bounds, -8, -8), [self convertPoint:point toView:base])) continue;
+		return element;
 	}
 	return nil;
 }
@@ -556,7 +652,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	CGPoint corner = _selected ? [self deletePoint] : CGPointZero;
 	_deleted = _selected && !locked && hypot(_start.x - corner.x, _start.y - corner.y) < 22;
 	if (_deleted) {
-		[_elements removeObjectIdenticalTo:_selected];
+		[self drop:_selected];
 		_selected = nil;
 		[self save];
 		return;
@@ -689,7 +785,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		self.wantsShapeMenu(element, [press locationInView:self]);
 		return;
 	}
-	[_elements removeObjectIdenticalTo:element];
+	[self drop:element];
 	_selected = nil;
 	[self save];
 }
@@ -731,7 +827,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 - (void)removeSelected {
 	if (!_selected) return;
-	[_elements removeObjectIdenticalTo:_selected];
+	[self drop:_selected];
 	_selected = nil;
 	[self save];
 }
@@ -743,6 +839,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	copy[@"y"] = @([copy[@"y"] doubleValue] + 16);
 	[copy removeObjectForKey:@"locked"];
 	[_elements addObject:copy];
+	// the copy lands on top, keep it masked only if the mask is still the same layer
+	if ([self maskOf:copy] != [self maskOf:_selected]) [copy removeObjectForKey:@"clip"];
 	_selected = copy;
 	[self save];
 }

@@ -58,7 +58,7 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 		for (NSString *key in @[@"x", @"y", @"w", @"h"]) {
 			if (!AGASaneNumber(element[key], 10000)) return @"An element has no position.";
 		}
-		for (NSString *key in @[@"alpha", @"rot", @"radius", @"line", @"font", @"zoom", @"panX", @"panY", @"speed", @"hidden", @"locked", @"vector", @"closed"]) {
+		for (NSString *key in @[@"alpha", @"rot", @"radius", @"line", @"font", @"zoom", @"panX", @"panY", @"speed", @"hidden", @"locked", @"vector", @"closed", @"clip", @"volume"]) {
 			if (element[key] && !AGASaneNumber(element[key], 10000)) return @"An element has a bad setting.";
 		}
 		if (element[@"color"] && !AGASaneNumber(element[@"color"], 0xffffff)) return @"An element has a bad color.";
