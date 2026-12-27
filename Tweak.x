@@ -425,7 +425,6 @@ static void agaTapped(NSString *reason);
 
 static AGAWindow *agaWindow;
 static CGFloat agaBrightness;
-static BOOL agaTurnedOnLowPower;
 
 // -[UIScreen setBrightness:] had no effect from here, so talk to BackBoardServices directly
 static CFTypeRef agaBrightnessLock; // keeps auto-brightness from undoing the dim
@@ -576,6 +575,12 @@ static void agaRestoreAssistiveTouch(void) {
 	[[NSUserDefaults standardUserDefaults] setObject:nil forKey:@"restoreAssistiveTouch" inDomain:nsDomainString];
 }
 
+static void agaRestoreLowPower(void) {
+	if (![agaPref(@"restoreLowPower") boolValue]) return;
+	agaLowPower(NO);
+	[[NSUserDefaults standardUserDefaults] setObject:nil forKey:@"restoreLowPower" inDomain:nsDomainString];
+}
+
 #pragma mark - Quiet hours and low battery
 
 // minutes after midnight, the hour is stored under key and the minutes under key + "Minute"
@@ -705,8 +710,7 @@ static void agaHide(NSString *reason) {
 	agaSetBrightness(agaBrightness);
 	if (agaBrightnessLock) CFRelease(agaBrightnessLock);
 	agaBrightnessLock = NULL;
-	if (agaTurnedOnLowPower) agaLowPower(NO);
-	agaTurnedOnLowPower = NO;
+	agaRestoreLowPower();
 	agaKeepAwake(NO);
 	BOOL screenOn = ![reason isEqualToString:@"screen blanked"];
 	agaResumeFaceID(screenOn);
@@ -785,7 +789,8 @@ static BOOL agaShow(void) {
 	BOOL alreadyLow = NSProcessInfo.processInfo.lowPowerModeEnabled;
 	AGALog(@"low power: setting=%d alreadyOn=%d", wantLowPower, alreadyLow);
 	if (wantLowPower && !alreadyLow) {
-		agaTurnedOnLowPower = YES;
+		// saved first, so a respring during AOD can still turn it off again
+		[[NSUserDefaults standardUserDefaults] setObject:@YES forKey:@"restoreLowPower" inDomain:nsDomainString];
 		agaLowPower(YES);
 	}
 	agaKeepAwake(YES);
@@ -989,8 +994,9 @@ static void agaRemoveCaptures(void) {
 %hook SpringBoard
 - (void)applicationDidFinishLaunching:(id)application {
 	%orig;
-	// in case SpringBoard restarted while the AOD had it switched off
+	// in case SpringBoard restarted while the AOD had these changed
 	agaRestoreAssistiveTouch();
+	agaRestoreLowPower();
 	agaRemoveCaptures();
 	agaLastActivity = CACurrentMediaTime();
 	NSTimer *watch = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {

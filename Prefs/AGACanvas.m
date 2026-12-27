@@ -362,13 +362,6 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	CGRect frame = [self ownFrameOf:element];
 	NSDictionary *live = [_live objectForKey:element];
 	if (!live) return frame;
-	// text is sized by its box, like in the Property panel
-	if (live[@"font"] && [element[@"type"] isEqual:@"text"]) {
-		CGFloat height = [live[@"font"] doubleValue] * 1.2;
-		frame.size = CGSizeMake(frame.size.width * height / MAX(frame.size.height, 1), height);
-	}
-	if (live[@"x"]) frame.origin.x = [live[@"x"] doubleValue];
-	if (live[@"y"]) frame.origin.y = [live[@"y"] doubleValue];
 	if (live[@"w"]) frame.size.width = [live[@"w"] doubleValue];
 	if (live[@"h"]) frame.size.height = [live[@"h"] doubleValue];
 	if (AGALocksAspect(@{@"shape": [self read:@"shape" of:element] ?: @"rect"})) {
@@ -379,6 +372,14 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 			frame = CGRectMake(CGRectGetMidX(frame) - least / 2, CGRectGetMidY(frame) - least / 2, least, least);
 		}
 	}
+	// text is sized by its box, like in the Property panel
+	if (live[@"font"] && [element[@"type"] isEqual:@"text"]) {
+		CGFloat height = [live[@"font"] doubleValue] * 1.2;
+		frame.size = CGSizeMake(frame.size.width * height / MAX(frame.size.height, 1), height);
+	}
+	// last, so squaring a shape can't move what the script placed
+	if (live[@"x"]) frame.origin.x = [live[@"x"] doubleValue];
+	if (live[@"y"]) frame.origin.y = [live[@"y"] doubleValue];
 	return frame;
 }
 
@@ -527,7 +528,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	if ([view.media isKindOfClass:AGAVideoView.class]) {
 		AVQueuePlayer *player = ((AGAVideoView *)view.media).player;
 		player.volume = [self value:@"volume" of:element] / 100;
-		float rate = view.hidden ? 0 : [self value:@"speed" of:element] / 100;
+		// a blanked AOD hides the canvas, and redraws must not restart its videos
+		float rate = view.hidden || self.hidden ? 0 : [self value:@"speed" of:element] / 100;
 		if (player.rate != rate) player.rate = rate;
 	} else if (view.media) {
 		UIImageView *gif = (UIImageView *)view.media;
@@ -1173,6 +1175,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (void)setShape:(NSString *)shape of:(NSMutableDictionary *)element {
+	// a preview's frame must not be saved
+	[self clearAnimations];
 	element[@"shape"] = shape;
 	if (AGALocksAspect(element)) {
 		CGRect frame = [self frameOf:element];
@@ -1239,12 +1243,34 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	}
 	[_animations setObject:running forKey:element];
 	if (![_live objectForKey:element]) [_live setObject:[NSMutableDictionary dictionary] forKey:element];
+	[self supersede:[NSSet setWithArray:[changes valueForKey:@"key"]] of:element];
 	// runs only while something moves, so the display can idle. The refresh cap applies to it
 	if (!_link) {
 		_link = [CADisplayLink displayLinkWithTarget:self selector:@selector(animationFrame)];
 		[_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 	}
 	[self animationFrame];
+}
+
+// drops earlier values that would override a new width or height
+- (void)supersede:(NSSet *)keys of:(NSDictionary *)element {
+	if (![keys containsObject:@"w"] && ![keys containsObject:@"h"]) return;
+	NSMutableDictionary *live = [_live objectForKey:element], *running = [_animations objectForKey:element];
+	// an earlier font size sets a text box's height, so keep the box and let go of the font
+	if (live[@"font"] && ![keys containsObject:@"font"] && [element[@"type"] isEqual:@"text"]) {
+		CGSize size = [self frameOf:element].size;
+		live[@"w"] = @(size.width);
+		live[@"h"] = @(size.height);
+		[live removeObjectForKey:@"font"];
+		[running removeObjectForKey:@"font"];
+	}
+	// a square or circle has one side, the newest one counts
+	if (!AGALocksAspect(@{@"shape": [self read:@"shape" of:element] ?: @"rect"})) return;
+	for (NSString *side in @[@"w", @"h"]) {
+		if ([keys containsObject:side]) continue;
+		[live removeObjectForKey:side];
+		[running removeObjectForKey:side];
+	}
 }
 
 - (void)animationFrame {
@@ -1265,7 +1291,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		[_link invalidate];
 		_link = nil;
 	}
-	// a redraw would restart videos behind a blanked AOD
+	// nothing to draw behind a blanked AOD
 	if (!self.hidden) [self setNeedsDisplay];
 }
 

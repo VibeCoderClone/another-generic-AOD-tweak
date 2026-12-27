@@ -78,3 +78,5 @@ The series still starts over each time the AOD appears.
 | `aga.show` text | 256 bytes |
 | Animation length | 60 seconds |
 | Script size in an imported theme | 64 KB |
+
+The run time limit cannot interrupt a slow pattern in `string.find`, `match`, `gmatch` or `gsub`. Avoid patterns with many `?`, `*`, `+` or `-` in a row.
