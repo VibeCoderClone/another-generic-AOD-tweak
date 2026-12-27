@@ -174,6 +174,8 @@ static void agaTapped(NSString *reason);
 // one element's script and where it has got to
 @interface AGAElementScript : NSObject
 @property (nonatomic, copy) NSDictionary *item, *triggers;
+// the canvas's own, not a copy
+@property (nonatomic, weak) NSDictionary *element;
 @property (nonatomic, copy) NSString *shown;
 @property (nonatomic, strong) NSTimer *after, *loop;
 @property (nonatomic) NSUInteger runs;
@@ -258,7 +260,7 @@ static void agaTapped(NSString *reason);
 	for (NSDictionary *element in _canvas.elements) {
 		// a hidden element's script stays off too
 		if ([_canvas flag:@"hidden" of:element] || !AGAScriptHasTriggers(element) || ![element[@"script"] length]) continue;
-		NSDictionary *item = @{@"name": name, @"data": @{@"script": element[@"script"]}};
+		NSDictionary *item = @{@"name": name, @"data": @{@"script": element[@"script"]}, @"properties": [_canvas scriptPropertiesOf:element]};
 		if ((AGAScriptPermissions(item) & needed) != needed) {
 			refused = YES;
 			AGALog(@"script triggers skipped for a %@ element, no permission for this version", element[@"type"]);
@@ -266,6 +268,7 @@ static void agaTapped(NSString *reason);
 		}
 		AGAElementScript *script = [AGAElementScript new];
 		script.item = item;
+		script.element = element;
 		script.triggers = element[@"triggers"];
 		[_scripts addObject:script];
 	}
@@ -280,7 +283,7 @@ static void agaTapped(NSString *reason);
 	if (refused) {
 		// an entry with no triggers, so other scripts' output doesn't replace this
 		AGAElementScript *notice = [AGAElementScript new];
-		notice.shown = @"A script is not allowed yet: open its element and press Run";
+		notice.shown = @"A script is not allowed yet: open its element and tap ▶";
 		[_scripts insertObject:notice atIndex:0];
 		_shown.text = notice.shown;
 	}
@@ -342,18 +345,20 @@ static void agaTapped(NSString *reason);
 	__weak __typeof__(self) weakSelf = self;
 	dispatch_async(agaScriptQueue(), ^{
 		NSString *shown = nil, *error = nil;
+		NSArray<NSDictionary *> *changes = nil;
 		CFTimeInterval start = CACurrentMediaTime();
-		NSString *printed = AGAScriptRunEvent(item, trigger, count, &shown, &error);
+		NSString *printed = AGAScriptRunEvent(item, trigger, count, &shown, &changes, &error);
 		CFTimeInterval spent = CACurrentMediaTime() - start;
 		dispatch_async(dispatch_get_main_queue(), ^{
-			[weakSelf finished:script trigger:trigger printed:printed shown:shown error:error];
+			[weakSelf finished:script trigger:trigger printed:printed shown:shown changes:changes error:error];
 			if (done) done(spent, error != nil);
 		});
 	});
 }
 
-- (void)finished:(AGAElementScript *)script trigger:(NSString *)trigger printed:(NSString *)printed shown:(NSString *)shown error:(NSString *)error {
+- (void)finished:(AGAElementScript *)script trigger:(NSString *)trigger printed:(NSString *)printed shown:(NSString *)shown changes:(NSArray<NSDictionary *> *)changes error:(NSString *)error {
 	if (_stopped) return;
+	[_canvas animate:changes of:script.element];
 	if ([trigger isEqualToString:@"tap"]) script.tapQueued = NO;
 	if (printed.length) AGALog(@"script (%@): %@", trigger, printed);
 	if (error) AGALog(@"script (%@) failed: %@", trigger, error);
@@ -411,6 +416,9 @@ static void agaTapped(NSString *reason);
 		[script.after invalidate];
 		[script.loop invalidate];
 	}
+	// its display link would keep the canvas alive
+	[_canvas clearAnimations];
+	[_canvas layoutIfNeeded];
 	[_canvas stopMedia];
 }
 @end

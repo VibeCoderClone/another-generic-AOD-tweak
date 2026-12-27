@@ -43,12 +43,45 @@ BOOL AGAScriptHasTriggers(NSDictionary *data) {
 	return NO;
 }
 
-NSString *AGAScriptRun(NSDictionary *item, NSString **error) {
-	return AGAScriptRunEvent(item, @"run", 1, NULL, error);
+#define AGA_KEY(name, key, low, high) @key,
+#define AGA_RANGE(name, key, low, high) {low, high},
+
+static NSArray<NSString *> *agaKeys(void) {
+	return @[AGA_PROPERTIES(AGA_KEY)];
 }
 
-NSString *AGAScriptRunEvent(NSDictionary *item, NSString *trigger, NSUInteger count, NSString **shown, NSString **error) {
+static NSArray<NSDictionary *> *agaChanges(const AGALuaChanges *all) {
+	static const double ranges[][2] = {AGA_PROPERTIES(AGA_RANGE)};
+	NSMutableArray *changes = [NSMutableArray array];
+	for (int i = 0; i < AGA_PROPERTY_COUNT; i++) {
+		const AGALuaChange *change = &all->change[i];
+		if (!change->set) continue;
+		id from, to;
+		if (i == AGA_PROP_TEXT) {
+			from = agaString(all->textFrom);
+			to = agaString(all->textTo);
+		} else if (i == AGA_PROP_SHAPE) {
+			from = @(AGALuaShapes[(int)change->from]);
+			to = @(AGALuaShapes[(int)change->to]);
+		} else {
+			from = @(change->from);
+			to = @(change->to);
+		}
+		NSMutableDictionary *entry = [@{@"key": agaKeys()[i], @"to": to, @"seconds": @(change->seconds), @"min": @(ranges[i][0]), @"max": @(ranges[i][1]),
+			@"curve": @[@(change->curve[0]), @(change->curve[1]), @(change->curve[2]), @(change->curve[3])]} mutableCopy];
+		if (change->hasFrom) entry[@"from"] = from;
+		[changes addObject:entry];
+	}
+	return changes;
+}
+
+NSString *AGAScriptRun(NSDictionary *item, NSString **error) {
+	return AGAScriptRunEvent(item, @"run", 1, NULL, NULL, error);
+}
+
+NSString *AGAScriptRunEvent(NSDictionary *item, NSString *trigger, NSUInteger count, NSString **shown, NSArray<NSDictionary *> **changes, NSString **error) {
 	if (shown) *shown = nil;
+	if (changes) *changes = nil;
 	NSString *refused = nil;
 	if (![AGAGet(@"scripting", @NO) boolValue]) refused = @"Scripting is turned off in Settings.";
 	else if (!agaScriptOf(item)) refused = @"This theme has no script.";
@@ -59,7 +92,14 @@ NSString *AGAScriptRunEvent(NSDictionary *item, NSString *trigger, NSUInteger co
 	}
 	NSData *source = [agaScriptOf(item) dataUsingEncoding:NSUTF8StringEncoding];
 	char *failure = NULL, *text = NULL;
-	char *output = AGALuaRunEvent(source.bytes, source.length, trigger.UTF8String, (unsigned)count, &text, &failure);
+	unsigned properties = 0;
+	for (NSString *key in item[@"properties"]) {
+		NSUInteger index = [agaKeys() indexOfObject:key];
+		if (index != NSNotFound) properties |= 1u << index;
+	}
+	AGALuaChanges set;
+	char *output = AGALuaRunEvent(source.bytes, source.length, trigger.UTF8String, (unsigned)count, properties, &set, &text, &failure);
+	if (changes && !failure) *changes = agaChanges(&set);
 	if (shown && text) *shown = agaString(text);
 	free(text);
 	NSString *printed = failure ? nil : agaString(output ?: "");

@@ -47,6 +47,12 @@ static inline BOOL AGALocksAspect(NSDictionary *element) {
 - (void)setFrame:(CGRect)frame of:(NSMutableDictionary *)element;
 // the value in use, including the default when the element has none of its own
 - (double)value:(NSString *)key of:(NSDictionary *)element;
+// the keys a script may set on this element
+- (NSArray<NSString *> *)scriptPropertiesOf:(NSDictionary *)element;
+// plays what a script set. Only the picture changes, never the element or the theme
+- (void)animate:(NSArray<NSDictionary *> *)changes of:(NSDictionary *)element;
+// drops everything animate:of: changed
+- (void)clearAnimations;
 - (void)removeSelected;
 - (void)duplicateSelected;
 - (void)moveSelected:(NSInteger)step;

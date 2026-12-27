@@ -7,6 +7,8 @@
 	NSMutableDictionary *_element;
 	UITextView *_source, *_output;
 	UIBarButtonItem *_triggers;
+	// so an older preview doesn't end a newer one
+	NSUInteger _preview;
 }
 
 - (instancetype)initWithCanvas:(AGACanvas *)canvas element:(NSMutableDictionary *)element {
@@ -31,7 +33,8 @@
 	[super viewDidLoad];
 	self.title = @"Script";
 	self.view.backgroundColor = UIColor.systemBackgroundColor;
-	UIBarButtonItem *run = [[UIBarButtonItem alloc] initWithTitle:@"Run" style:UIBarButtonItemStyleDone target:self action:@selector(run)];
+	UIBarButtonItem *run = [[UIBarButtonItem alloc] initWithImage:AGAMenuIcon(@"play") style:UIBarButtonItemStyleDone target:self action:@selector(run)];
+	run.accessibilityLabel = @"Run";
 	_triggers = [[UIBarButtonItem alloc] initWithTitle:@"Triggers" menu:[self triggerMenu]];
 	self.navigationItem.rightBarButtonItems = @[run, _triggers];
 
@@ -71,12 +74,13 @@
 	UISheetPresentationController *sheet = self.navigationController.sheetPresentationController;
 	[sheet animateChanges:^{ sheet.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge; }];
 	if (AGAScriptHasTriggers(_element) && (AGAScriptPermissions([self item]) & [self needed]) != [self needed]) {
-		_output.text = @"Triggers are on, but this version of the script isn't allowed yet. Press Run to allow it.";
+		_output.text = @"Triggers are on, but this version of the script isn't allowed yet. Tap ▶ to allow it.";
 	}
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
 	[super viewWillDisappear:animated];
+	[_canvas clearAnimations];
 	[self store];
 }
 
@@ -90,7 +94,7 @@
 }
 
 - (NSDictionary *)item {
-	return @{@"name": _canvas.name ?: @"", @"data": @{@"script": [_source.text copy]}};
+	return @{@"name": _canvas.name ?: @"", @"data": @{@"script": [_source.text copy]}, @"properties": [_canvas scriptPropertiesOf:_element]};
 }
 
 - (AGAPermission)needed {
@@ -128,11 +132,34 @@
 
 - (void)show {
 	NSString *error = nil, *shown = nil;
-	NSString *printed = AGAScriptRunEvent([self item], @"run", 1, &shown, &error);
+	NSArray<NSDictionary *> *changes = nil;
+	// every run starts from the theme's own values
+	[_canvas clearAnimations];
+	NSString *printed = AGAScriptRunEvent([self item], @"run", 1, &shown, &changes, &error);
 	if (error) AGALog(@"script failed: %@", error);
 	if (shown.length) printed = [printed stringByAppendingFormat:@"On the AOD this shows:\n%@", shown];
 	_output.textColor = error ? AGAColor(AGA_RED) : UIColor.labelColor;
-	_output.text = error ?: (printed.length ? printed : @"Done, nothing printed.");
+	_output.text = error ?: (printed.length ? printed : changes.count ? @"Playing on the canvas." : @"Done, nothing printed.");
+	if (changes.count) [self preview:changes];
+}
+
+// half height shows the canvas. The theme itself is not changed
+- (void)preview:(NSArray<NSDictionary *> *)changes {
+	UISheetPresentationController *sheet = self.navigationController.sheetPresentationController;
+	[sheet animateChanges:^{ sheet.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierMedium; }];
+	[_canvas animate:changes of:_element];
+	double longest = 0;
+	for (NSDictionary *change in changes) longest = MAX(longest, [change[@"seconds"] doubleValue]);
+	NSUInteger preview = ++_preview;
+	__weak __typeof__(self) weakSelf = self;
+	// holds the result for a moment, then puts the element back
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((longest + 2) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		[weakSelf endPreview:preview];
+	});
+}
+
+- (void)endPreview:(NSUInteger)preview {
+	if (preview == _preview) [_canvas clearAnimations];
 }
 
 #pragma mark - Triggers

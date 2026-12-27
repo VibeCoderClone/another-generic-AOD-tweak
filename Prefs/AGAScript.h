@@ -19,8 +19,10 @@ void AGAScriptSetPermissions(NSDictionary *item, AGAPermission permissions);
 
 // what the script printed, or nil with the reason in *error
 NSString *AGAScriptRun(NSDictionary *item, NSString **error);
-// with aga.trigger and aga.count set. *shown is the aga.show() text, nil if not called
-NSString *AGAScriptRunEvent(NSDictionary *item, NSString *trigger, NSUInteger count, NSString **shown, NSString **error);
+// with aga.trigger and aga.count set. *shown is the aga.show() text, nil if not called.
+// item[@"properties"] lists what the element has (-[AGACanvas scriptPropertiesOf:]),
+// *changes is what the script set, for -[AGACanvas animate:of:]
+NSString *AGAScriptRunEvent(NSDictionary *item, NSString *trigger, NSUInteger count, NSString **shown, NSArray<NSDictionary *> **changes, NSString **error);
 
 // element "triggers": once and tap are on or off, after and loop are seconds (0 is off)
 BOOL AGAScriptHasTriggers(NSDictionary *data);

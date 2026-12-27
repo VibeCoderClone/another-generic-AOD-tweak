@@ -70,6 +70,40 @@ static UIBezierPath *AGAVectorPath(NSArray *anchors, CGRect frame, BOOL closed) 
 	return path;
 }
 
+#pragma mark - Animation
+
+static CGFloat AGABezier(CGFloat first, CGFloat second, CGFloat s) {
+	return 3 * (1 - s) * (1 - s) * s * first + 3 * (1 - s) * s * s * second + s * s * s;
+}
+
+// the curve's height at time t. x only ever grows, so halving finds it
+static CGFloat AGAEase(NSArray<NSNumber *> *curve, CGFloat t) {
+	CGFloat low = 0, high = 1;
+	for (int i = 0; i < 24; i++) {
+		CGFloat middle = (low + high) / 2;
+		if (AGABezier(curve[0].doubleValue, curve[2].doubleValue, middle) < t) low = middle;
+		else high = middle;
+	}
+	return AGABezier(curve[1].doubleValue, curve[3].doubleValue, (low + high) / 2);
+}
+
+// a change's value at progress p, which may overshoot
+static id AGAMix(NSDictionary *change, CGFloat p) {
+	NSString *key = change[@"key"];
+	// these can't be in between, they flip half way
+	if ([@[@"hidden", @"text", @"shape"] containsObject:key]) return p < 0.5 ? change[@"from"] : change[@"to"];
+	if ([key isEqual:@"color"]) {
+		uint32_t from = [change[@"from"] unsignedIntValue], to = [change[@"to"] unsignedIntValue], mixed = 0;
+		for (int shift = 0; shift <= 16; shift += 8) {
+			double a = (from >> shift) & 0xff, b = (to >> shift) & 0xff;
+			mixed |= (uint32_t)MIN(255, MAX(0, lround(a + (b - a) * p))) << shift;
+		}
+		return @(mixed);
+	}
+	double from = [change[@"from"] doubleValue], to = [change[@"to"] doubleValue];
+	return @(MIN([change[@"max"] doubleValue], MAX([change[@"min"] doubleValue], from + (to - from) * p)));
+}
+
 #pragma mark - Element views
 
 // frames are downscaled and capped, because SpringBoard has little memory to spare
@@ -170,6 +204,9 @@ static UIImage *AGAGif(NSString *path) {
 	NSMutableArray<NSValue *> *_origins;
 	// picked in a list, so it moves without its group
 	BOOL _solo;
+	// by element: what scripts set, drawn in place of its own values, and what is still moving
+	NSMapTable *_live, *_animations;
+	CADisplayLink *_link;
 }
 
 static BOOL AGAIsLabel(NSDictionary *element) {
@@ -182,6 +219,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		self.contentMode = UIViewContentModeRedraw;
 		_images = [NSCache new];
 		_views = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
+		_live = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
+		_animations = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
 		_overlay = [[AGAOverlay alloc] initWithFrame:self.bounds];
 		_overlay.canvas = self;
 		_overlay.userInteractionEnabled = NO;
@@ -267,13 +306,19 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	return [formatter stringFromDate:NSDate.date];
 }
 
+// what a script set, or else the element's own
+- (id)read:(NSString *)key of:(NSDictionary *)element {
+	return [_live objectForKey:element][key] ?: element[key];
+}
+
 - (double)value:(NSString *)key of:(NSDictionary *)element {
-	if (element[key]) return [element[key] doubleValue];
+	id own = [self read:key of:element];
+	if (own) return [own doubleValue];
 	NSString *type = element[@"type"];
 	if ([key isEqual:@"alpha"] || [key isEqual:@"zoom"] || [key isEqual:@"speed"] || [key isEqual:@"volume"]) return 100;
 	if ([key isEqual:@"radius"]) return 12;
 	if ([key isEqual:@"line"]) return 5;
-	if ([key isEqual:@"font"]) return AGAIsLabel(element) ? [_theme[type] doubleValue] : [element[@"h"] doubleValue] / 1.2;
+	if ([key isEqual:@"font"]) return AGAIsLabel(element) ? [_theme[type] doubleValue] : [[self read:@"h" of:element] doubleValue] / 1.2;
 	if ([key isEqual:@"color"]) {
 		if (AGAIsLabel(element)) return [_theme[@"color"] unsignedIntValue];
 		return [type isEqual:@"shape"] ? AGA_ORANGE : ([type isEqual:@"pen"] ? AGA_GREEN : AGA_TEXT);
@@ -314,6 +359,30 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (CGRect)frameOf:(NSDictionary *)element {
+	CGRect frame = [self ownFrameOf:element];
+	NSDictionary *live = [_live objectForKey:element];
+	if (!live) return frame;
+	// text is sized by its box, like in the Property panel
+	if (live[@"font"] && [element[@"type"] isEqual:@"text"]) {
+		CGFloat height = [live[@"font"] doubleValue] * 1.2;
+		frame.size = CGSizeMake(frame.size.width * height / MAX(frame.size.height, 1), height);
+	}
+	if (live[@"x"]) frame.origin.x = [live[@"x"] doubleValue];
+	if (live[@"y"]) frame.origin.y = [live[@"y"] doubleValue];
+	if (live[@"w"]) frame.size.width = [live[@"w"] doubleValue];
+	if (live[@"h"]) frame.size.height = [live[@"h"] doubleValue];
+	if (AGALocksAspect(@{@"shape": [self read:@"shape" of:element] ?: @"rect"})) {
+		NSNumber *side = live[@"w"] ?: live[@"h"];
+		if (side) frame.size.width = frame.size.height = side.doubleValue;
+		else {
+			CGFloat least = MIN(frame.size.width, frame.size.height);
+			frame = CGRectMake(CGRectGetMidX(frame) - least / 2, CGRectGetMidY(frame) - least / 2, least, least);
+		}
+	}
+	return frame;
+}
+
+- (CGRect)ownFrameOf:(NSDictionary *)element {
 	if (AGAIsLabel(element)) {
 		// x is the offset of the text's centre, size follows the font
 		CGSize size = [[self textOf:element] sizeWithAttributes:[self styleOf:element]];
@@ -625,14 +694,14 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		[[self textOf:element] drawAtPoint:bounds.origin withAttributes:[self styleOf:element]];
 	} else if ([type isEqualToString:@"shape"]) {
 		[AGAColor([self value:@"color" of:element]) setFill];
-		[AGAShapePath(element[@"shape"], bounds, [self value:@"radius" of:element]) fill];
+		[AGAShapePath([self read:@"shape" of:element], bounds, [self value:@"radius" of:element]) fill];
 	} else if ([type isEqualToString:@"picture"]) {
 		if (element[@"media"]) return;
 		UIImage *image = [_images objectForKey:element[@"image"]];
 		if (!image && (image = [UIImage imageWithData:element[@"image"]])) [_images setObject:image forKey:element[@"image"]];
 		[image drawInRect:[self contentOf:element in:bounds]];
 	} else if ([type isEqualToString:@"text"]) {
-		[element[@"text"] drawInRect:bounds withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:bounds.size.height / 1.2 weight:UIFontWeightSemibold], NSForegroundColorAttributeName: AGAColor([self value:@"color" of:element])}];
+		[[self read:@"text" of:element] drawInRect:bounds withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:bounds.size.height / 1.2 weight:UIFontWeightSemibold], NSForegroundColorAttributeName: AGAColor([self value:@"color" of:element])}];
 	} else {
 		CGFloat spill = [self value:@"line" of:element];
 		CGRect inner = CGRectInset(bounds, spill, spill);
@@ -909,6 +978,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+	// editing works on the real values, or a preview would end up saved
+	[self clearAnimations];
 	[self layoutIfNeeded];
 	_start = [touches.anyObject locationInView:self];
 	_dragging = NO;
@@ -1119,7 +1190,92 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 #pragma mark - Groups
 
 - (BOOL)flag:(NSString *)key of:(NSDictionary *)element {
+	NSNumber *live = [_live objectForKey:element][key];
+	// a script can show or hide its element, but not against a hidden group
+	if (live) return live.boolValue || [AGAGroupOf(_groups, element)[key] boolValue];
 	return AGAFlag(_groups, element, key);
+}
+
+#pragma mark - Script changes
+
+- (NSArray<NSString *> *)scriptPropertiesOf:(NSDictionary *)element {
+	NSString *type = element[@"type"];
+	NSMutableArray *keys = [@[@"x", @"y", @"alpha", @"rot", @"hidden"] mutableCopy];
+	if (AGAIsLabel(element)) [keys addObjectsFromArray:@[@"font", @"color"]];
+	else [keys addObjectsFromArray:@[@"w", @"h"]];
+	if ([type isEqual:@"shape"]) [keys addObjectsFromArray:@[@"color", @"radius", @"shape"]];
+	if ([type isEqual:@"pen"]) [keys addObjectsFromArray:@[@"color", @"line"]];
+	if ([type isEqual:@"text"]) [keys addObjectsFromArray:@[@"color", @"font", @"text"]];
+	if ([type isEqual:@"picture"]) {
+		[keys addObjectsFromArray:@[@"radius", @"zoom", @"panX", @"panY"]];
+		if (element[@"media"]) [keys addObject:@"speed"];
+		if ([element[@"kind"] isEqual:@"video"]) [keys addObject:@"volume"];
+	}
+	return keys;
+}
+
+// where a change without a start value starts from
+- (id)currentValue:(NSString *)key of:(NSDictionary *)element {
+	CGRect frame = [self frameOf:element];
+	if ([key isEqual:@"x"]) return @(frame.origin.x);
+	if ([key isEqual:@"y"]) return @(frame.origin.y);
+	if ([key isEqual:@"w"]) return @(frame.size.width);
+	if ([key isEqual:@"h"]) return @(frame.size.height);
+	if ([key isEqual:@"hidden"]) return @([[self read:key of:element] boolValue]);
+	if ([key isEqual:@"shape"]) return [self read:key of:element] ?: @"rect";
+	if ([key isEqual:@"text"]) return [self read:key of:element] ?: @"";
+	return @([self value:key of:element]);
+}
+
+- (void)animate:(NSArray<NSDictionary *> *)changes of:(NSDictionary *)element {
+	if (!element || !changes.count) return;
+	NSMutableDictionary *running = [_animations objectForKey:element] ?: [NSMutableDictionary dictionary];
+	CFTimeInterval now = CACurrentMediaTime();
+	for (NSDictionary *change in changes) {
+		NSMutableDictionary *entry = [change mutableCopy];
+		if (!entry[@"from"]) entry[@"from"] = [self currentValue:change[@"key"] of:element];
+		entry[@"start"] = @(now);
+		running[change[@"key"]] = entry;
+	}
+	[_animations setObject:running forKey:element];
+	if (![_live objectForKey:element]) [_live setObject:[NSMutableDictionary dictionary] forKey:element];
+	// runs only while something moves, so the display can idle. The refresh cap applies to it
+	if (!_link) {
+		_link = [CADisplayLink displayLinkWithTarget:self selector:@selector(animationFrame)];
+		[_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+	}
+	[self animationFrame];
+}
+
+- (void)animationFrame {
+	CFTimeInterval now = CACurrentMediaTime();
+	for (NSDictionary *element in NSAllMapTableKeys(_animations)) {
+		NSMutableDictionary *running = [_animations objectForKey:element];
+		NSMutableDictionary *live = [_live objectForKey:element];
+		for (NSString *key in running.allKeys) {
+			NSDictionary *change = running[key];
+			double seconds = [change[@"seconds"] doubleValue];
+			double t = seconds > 0 ? MIN(1, (now - [change[@"start"] doubleValue]) / seconds) : 1;
+			live[key] = AGAMix(change, t < 1 ? AGAEase(change[@"curve"], t) : 1);
+			if (t >= 1) [running removeObjectForKey:key];
+		}
+		if (!running.count) [_animations removeObjectForKey:element];
+	}
+	if (!_animations.count) {
+		[_link invalidate];
+		_link = nil;
+	}
+	// a redraw would restart videos behind a blanked AOD
+	if (!self.hidden) [self setNeedsDisplay];
+}
+
+- (void)clearAnimations {
+	if (!_live.count) return;
+	[_link invalidate];
+	_link = nil;
+	[_animations removeAllObjects];
+	[_live removeAllObjects];
+	[self setNeedsDisplay];
 }
 
 - (void)addGroup {
