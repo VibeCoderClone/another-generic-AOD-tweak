@@ -381,82 +381,6 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 
 #pragma mark - Preview
 
-@interface AGAPreview : AGAPage
-@property (nonatomic, strong) NSDictionary *item;
-@end
-
-@implementation AGAPreview {
-	AGACanvas *_canvas;
-}
-- (void)viewDidLoad {
-	[super viewDidLoad];
-	UIButton *apply = [UIButton buttonWithType:UIButtonTypeSystem];
-	[apply setTitle:@"Apply" forState:UIControlStateNormal];
-	[apply setTitleColor:AGAColor(AGA_TEXT) forState:UIControlStateNormal];
-	apply.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-	apply.backgroundColor = AGAColor(AGA_BLUE_FILL);
-	apply.layer.cornerRadius = 16;
-	[apply.widthAnchor constraintEqualToConstant:82].active = YES;
-	[apply.heightAnchor constraintEqualToConstant:32].active = YES;
-	[apply addTarget:self action:@selector(apply) forControlEvents:UIControlEventTouchUpInside];
-	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:apply];
-
-	UILabel *hint = [UILabel new];
-	hint.text = @"Tap the preview to change it";
-	hint.font = [UIFont systemFontOfSize:13];
-	hint.textColor = UIColor.secondaryLabelColor;
-	self.navigationItem.titleView = hint;
-	[self.view addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(edit)]];
-}
-// rebuilt on every appearance, so it shows what the editor just saved
-- (void)viewWillAppear:(BOOL)animated {
-	[super viewWillAppear:animated];
-	[_canvas removeFromSuperview];
-	// a screen-sized canvas, scaled down to fit under the bar
-	_canvas = [[AGACanvas alloc] initWithFrame:(CGRect){CGPointZero, AGACanvasSize(self.item[@"data"], UIScreen.mainScreen.bounds.size)} theme:self.item[@"data"]];
-	_canvas.userInteractionEnabled = NO;
-	_canvas.layer.cornerRadius = 36;
-	_canvas.layer.borderWidth = 2;
-	_canvas.layer.borderColor = AGAColor(AGA_GRAY).CGColor;
-	_canvas.clipsToBounds = YES;
-	_canvas.isAccessibilityElement = YES;
-	_canvas.accessibilityLabel = @"Edit theme";
-	_canvas.accessibilityTraits = UIAccessibilityTraitButton;
-	[self.view addSubview:_canvas];
-	[self.view setNeedsLayout];
-}
-- (void)edit {
-	__weak __typeof__(self) weakSelf = self;
-	NSString *identifier = self.item[@"id"];
-	AGALog(@"editing theme %@ from preview", identifier);
-	AGAThemeController *editor = [[AGAThemeController alloc] initWithTheme:self.item[@"data"] changed:^(NSDictionary *data) {
-		NSMutableDictionary *item = [weakSelf.item mutableCopy];
-		item[@"data"] = data;
-		weakSelf.item = item;
-		AGAUpdate(identifier, data, NO);
-	}];
-	editor.name = self.item[@"name"];
-	editor.apply = ^(NSDictionary *data) {
-		AGASet(@"theme", data);
-		AGASet(@"activeTheme", identifier);
-	};
-	[self presentViewController:editor animated:YES completion:nil];
-}
-- (void)viewDidLayoutSubviews {
-	[super viewDidLayoutSubviews];
-	CGRect area = CGRectInset(UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets), 24, 16);
-	CGFloat scale = MIN(area.size.width / _canvas.bounds.size.width, area.size.height / _canvas.bounds.size.height);
-	_canvas.transform = CGAffineTransformMakeScale(scale, scale);
-	_canvas.center = CGPointMake(CGRectGetMidX(area), CGRectGetMidY(area));
-}
-- (void)apply {
-	AGALog(@"applying theme %@", self.item[@"id"]);
-	AGASet(@"theme", self.item[@"data"]);
-	AGASet(@"activeTheme", self.item[@"id"]);
-	[self.navigationController popViewControllerAnimated:YES];
-}
-@end
-
 #pragma mark - Peek
 
 // the large preview that pops up while a theme is held
@@ -664,11 +588,7 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 }
 - (void)open:(NSDictionary *)theme {
 	if (AGAThemeError(theme)) return;
-	AGAPreview *preview = [AGAPreview new];
-	preview.item = theme;
-	preview.rootController = self.rootController;
-	preview.parentController = self;
-	[self pushController:preview];
+	[self edit:theme];
 }
 - (void)remove:(NSDictionary *)theme {
 	NSMutableArray *themes = [AGAThemes() mutableCopy];

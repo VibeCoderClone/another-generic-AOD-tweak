@@ -189,7 +189,7 @@ static const CGFloat AGAPanelWide = 500;
 		[items addObject:item];
 	}
 	[items addObject:[UIAction actionWithTitle:@"Custom…" image:nil identifier:nil handler:^(UIAction *ignored) {
-		UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Timeline length (seconds)" message:nil preferredStyle:UIAlertControllerStyleAlert];
+		UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Timeline duration (seconds)" message:nil preferredStyle:UIAlertControllerStyleAlert];
 		[alert addTextFieldWithConfigurationHandler:^(UITextField *field) { field.keyboardType = UIKeyboardTypeDecimalPad; }];
 		__weak UIAlertController *weakAlert = alert;
 		[alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
@@ -199,7 +199,7 @@ static const CGFloat AGAPanelWide = 500;
 		}]];
 		[weakSelf presentViewController:alert animated:YES completion:nil];
 	}]];
-	return [UIMenu menuWithTitle:@"Timeline length" children:items];
+	return [UIMenu menuWithTitle:[NSString stringWithFormat:@"Timeline duration: %@", current > 0 ? [NSString stringWithFormat:@"%g s", current] : @"Auto"] children:items];
 }
 
 - (UIMenu *)settingsMenu {
@@ -209,8 +209,8 @@ static const CGFloat AGAPanelWide = 500;
 		return [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *ignored) { run(); }];
 	};
 	return [UIMenu menuWithChildren:@[
-		[self viewMenu],
 		[self lengthMenu],
+		[self viewMenu],
 		action(@"Properties", ^{ [AGAInspector presentFrom:weakSelf canvas:canvas]; }),
 		action(@"Full screen canvas", ^{ [weakSelf toggleFull]; }),
 		action(@"Reset zoom", ^{ [weakSelf fit]; }),

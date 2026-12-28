@@ -1,6 +1,7 @@
 #import "AGATimeline.h"
 #import "AGAControls.h"
 #import "AGADesignIcons.h"
+#import <UIKit/UIGestureRecognizerSubclass.h>
 
 #define AGA_SECOND 39.0
 
@@ -37,6 +38,50 @@
 }
 @end
 
+// begins once the finger has rested for 0.1 s. Moving restarts the wait
+@interface AGAHold : UIGestureRecognizer
+@end
+@implementation AGAHold {
+	CGPoint _anchor;
+}
+- (void)wait {
+	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(pickUp) object:nil];
+	[self performSelector:@selector(pickUp) withObject:nil afterDelay:0.1 inModes:@[NSRunLoopCommonModes]];
+}
+- (void)pickUp {
+	if (self.state == UIGestureRecognizerStatePossible) self.state = UIGestureRecognizerStateBegan;
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+	if (self.numberOfTouches > 1) return;
+	_anchor = [touches.anyObject locationInView:nil];
+	[self wait];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+	if (self.state != UIGestureRecognizerStatePossible) {
+		self.state = UIGestureRecognizerStateChanged;
+		return;
+	}
+	CGPoint point = [touches.anyObject locationInView:nil];
+	// a resting finger still trembles a little
+	if (hypot(point.x - _anchor.x, point.y - _anchor.y) < 3) return;
+	_anchor = point;
+	[self wait];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+	self.state = self.state == UIGestureRecognizerStatePossible ? UIGestureRecognizerStateFailed : UIGestureRecognizerStateEnded;
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+	self.state = self.state == UIGestureRecognizerStatePossible ? UIGestureRecognizerStateFailed : UIGestureRecognizerStateCancelled;
+}
+- (void)reset {
+	[super reset];
+	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(pickUp) object:nil];
+}
+// the scroll starting first must not stop the pick up, nor this the long press menu
+- (BOOL)canBePreventedByGestureRecognizer:(UIGestureRecognizer *)other { return NO; }
+- (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other { return NO; }
+@end
+
 @interface AGATimeline () <UIContextMenuInteractionDelegate>
 @end
 
@@ -52,6 +97,10 @@
 	CGFloat _scroll;
 	double _from, _start, _length;
 	NSInteger _edge;
+	UIPanGestureRecognizer *_scrub;
+	UIView *_end;
+	BOOL _moved;
+	double _width;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -72,7 +121,7 @@
 		_settings.accessibilityLabel = @"Settings";
 		[_settings setImage:[AGADesignIcon(@"settings", 22, UIColor.blackColor, 2) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
 		[self addSubview:_settings];
-		_clock = AGAText(self, CGRectMake(16, 24, 80, 20), @"00:00", 13, AGAInk());
+		_clock = AGAText(self, CGRectMake(16, 24, 120, 20), @"00:00", 13, AGAInk());
 		_clock.textAlignment = NSTextAlignmentLeft;
 		_head = [UIView new];
 		_dot = [UIView new];
@@ -82,7 +131,13 @@
 			[self addSubview:view];
 		}
 		_dot.layer.cornerRadius = 6;
-		[self addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(scrubbed:)]];
+		_scrub = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(scrubbed:)];
+		[self addGestureRecognizer:_scrub];
+		// marks where the timeline stops
+		_end = [UIView new];
+		_end.backgroundColor = [AGAInk() colorWithAlphaComponent:0.5];
+		_end.userInteractionEnabled = NO;
+		[self addSubview:_end];
 	}
 	return self;
 }
@@ -142,7 +197,7 @@
 		clip.accessibilityLabel = name;
 		[clip addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];
 		[clip addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)]];
-		[clip addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragged:)]];
+		[clip addGestureRecognizer:[[AGAHold alloc] initWithTarget:self action:@selector(dragged:)]];
 		if ([type isEqual:@"audio"]) {
 			[icon removeFromSuperview];
 			[label removeFromSuperview];
@@ -172,8 +227,8 @@
 }
 
 - (void)update {
-	int seconds = (int)_canvas.time;
-	_clock.text = [NSString stringWithFormat:@"%02d:%02d", seconds / 60, seconds % 60];
+	int seconds = (int)_canvas.time, total = (int)ceil(_canvas.length);
+	_clock.text = [NSString stringWithFormat:@"%02d:%02d / %02d:%02d", seconds / 60, seconds % 60, total / 60, total % 60];
 	// drawn once, this runs on every frame of a scroll
 	static UIImage *play, *pause;
 	if (!play) {
@@ -196,10 +251,13 @@
 		double start = [clip.element[@"start"] doubleValue], duration = [clip.element[@"duration"] doubleValue];
 		CGFloat x = origin + start * AGA_SECOND;
 		// no duration runs to the end of the timeline
-		CGFloat length = duration > 0 ? duration * AGA_SECOND : MAX(8, (_canvas.length - start) * AGA_SECOND);
+		CGFloat length = duration > 0 ? duration * AGA_SECOND : (_canvas.length - start) * AGA_SECOND;
+		// nothing is drawn past the end
+		length = MAX(0, MIN(length, (_canvas.length - start) * AGA_SECOND));
 		clip.frame = CGRectMake(x, 6 + row * 44.0 - _scroll, length, 36);
 	}
 	_count = tracks.count;
+	_end.frame = CGRectMake(origin + _canvas.length * AGA_SECOND, 68, 2, MAX(0, self.bounds.size.height - 68));
 	[self setNeedsDisplay];
 }
 
@@ -277,7 +335,7 @@
 }
 
 // the middle moves the clip, either end trims it
-- (void)dragged:(UIPanGestureRecognizer *)pan {
+- (void)dragged:(AGAHold *)pan {
 	AGAClip *clip = (AGAClip *)pan.view;
 	NSMutableDictionary *element = clip.element;
 	if (pan.state == UIGestureRecognizerStateBegan) {
@@ -286,19 +344,35 @@
 		_start = [element[@"start"] doubleValue];
 		_length = [element[@"duration"] doubleValue];
 		_from = [pan locationInView:self].x;
+		_moved = NO;
+		// seconds on screen, which is the length of an open ended clip
+		_width = clip.bounds.size.width / AGA_SECOND;
+		// the clip is picked up, so the timeline stops scrolling
+		_scrub.enabled = NO;
+		_scrub.enabled = YES;
+		[_momentum stop];
+		[[UIImpactFeedbackGenerator new] impactOccurred];
+		clip.alpha = 0.7;
 	}
+	BOOL done = pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled;
+	if (done) clip.alpha = 1;
+	if (fabs([pan locationInView:self].x - _from) > 3) _moved = YES;
+	// a hold without a drag changes nothing
+	if (!_moved) return;
 	double move = ([pan locationInView:self].x - _from) / AGA_SECOND;
+	// a duration set by hand is the limit, on Auto the timeline grows with the clip
+	double limit = [_canvas.theme[@"length"] doubleValue] ?: 3600;
 	if (_edge > 0) {
-		element[@"duration"] = @(MAX(0.2, (_length > 0 ? _length : clip.bounds.size.width / AGA_SECOND) + (pan.state == UIGestureRecognizerStateBegan ? 0 : move)));
+		element[@"duration"] = @(MAX(0.2, MIN(limit - _start, (_length > 0 ? _length : _width) + move)));
 	} else {
-		double start = MAX(0, _start + move);
+		double start = MAX(0, MIN(_start + move, limit - (_edge ? 0.2 : MAX(0.2, _length))));
 		if (_edge < 0 && _length > 0) start = MIN(start, _start + _length - 0.2);
 		element[@"start"] = @(start);
 		if (_edge < 0 && _length > 0) element[@"duration"] = @(_length + _start - start);
 	}
 	[self update];
 	[_canvas setNeedsDisplay];
-	if (pan.state == UIGestureRecognizerStateEnded) [_canvas save];
+	if (done) [_canvas save];
 }
 
 @end
