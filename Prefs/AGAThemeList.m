@@ -42,6 +42,15 @@ static BOOL AGASaneNumber(id value, double limit) {
 	return [value isKindOfClass:NSNumber.class] && isfinite([value doubleValue]) && fabs([value doubleValue]) <= limit;
 }
 
+// an array of exactly count sane numbers
+static BOOL AGASaneNumbers(id value, NSUInteger count, double limit) {
+	if (![value isKindOfClass:NSArray.class] || [value count] != count) return NO;
+	for (id number in value) {
+		if (!AGASaneNumber(number, limit)) return NO;
+	}
+	return YES;
+}
+
 // for the "script" and "triggers" of an element, or of an older theme
 static NSString *AGAScriptError(NSDictionary *owner) {
 	id script = owner[@"script"];
@@ -89,6 +98,32 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 		if (element[@"color"] && !AGASaneNumber(element[@"color"], 0xffffff)) return @"An element has a bad color.";
 		for (NSString *key in @[@"shape", @"media", @"kind", @"uid", @"maskID", @"group"]) {
 			if (element[key] && ![element[key] isKindOfClass:NSString.class]) return @"An element is damaged.";
+		}
+		// the canvas reads these without checking their types again
+		for (NSString *key in @[@"z", @"scale", @"skewX", @"strokeWidth", @"borderWidth", @"outlineWidth", @"padding", @"bgX", @"bgY", @"bgRadius", @"fillAlpha", @"bg", @"bgCorners", @"bgInner", @"strokeInner", @"borderInner", @"outlineInner", @"exclude"]) {
+			if (element[key] && !AGASaneNumber(element[key], 10000)) return @"An element has a bad setting.";
+		}
+		for (NSString *key in @[@"start", @"duration"]) {
+			if (element[key] && !AGASaneNumber(element[key], 1000000)) return @"An element has bad timing.";
+		}
+		for (NSString *key in @[@"bgColor", @"strokeColor", @"borderColor", @"outlineColor"]) {
+			if (element[key] && !AGASaneNumber(element[key], 0xffffff)) return @"An element has a bad color.";
+		}
+		for (NSString *key in @[@"family", @"effect", @"blend", @"overflow", @"fill"]) {
+			if (element[key] && ![element[key] isKindOfClass:NSString.class]) return @"An element is damaged.";
+		}
+		if (element[@"fillImage"] && ![element[@"fillImage"] isKindOfClass:NSData.class]) return @"An element is damaged.";
+		if (element[@"grad"] && !AGASaneNumbers(element[@"grad"], 2, 0xffffff)) return @"A gradient is damaged.";
+		if (element[@"gradPoints"] && !AGASaneNumbers(element[@"gradPoints"], 4, 10000)) return @"A gradient is damaged.";
+		// keyframes: property name -> list of [time, value]
+		id keys = element[@"keys"] ?: @{};
+		if (![keys isKindOfClass:NSDictionary.class]) return @"An animation is damaged.";
+		for (id key in keys) {
+			id track = keys[key];
+			if (![track isKindOfClass:NSArray.class]) return @"An animation is damaged.";
+			for (id frame in track) {
+				if (!AGASaneNumbers(frame, 2, 0xffffff)) return @"An animation is damaged.";
+			}
 		}
 		NSString *elementError = AGAScriptError(element);
 		if (elementError) return elementError;

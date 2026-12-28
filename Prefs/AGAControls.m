@@ -245,7 +245,7 @@ UIButton *AGAButton(UIView *parent, CGRect frame, NSString *title, NSString *ico
 
 @implementation AGAGradientPad {
 	NSInteger _held;
-	BOOL _moved;
+	BOOL _dragged;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
 	if ((self = [super initWithFrame:frame])) {
@@ -267,17 +267,21 @@ UIButton *AGAButton(UIView *parent, CGRect frame, NSString *title, NSString *ico
 	if (touch.state == UIGestureRecognizerStateBegan) {
 		CGPoint a = [self point:0], b = [self point:1];
 		_held = hypot(at.x - a.x, at.y - a.y) < hypot(at.x - b.x, at.y - b.y) ? 0 : 1;
-		_moved = NO;
+		_dragged = NO;
 		return;
 	}
-	if (touch.state == UIGestureRecognizerStateEnded) {
-		if (!_moved && self.chosen) self.chosen(_held);
-		else if (self.ended) self.ended();
+	// a cancelled drag still has to be saved, a cancelled tap does nothing
+	if (touch.state == UIGestureRecognizerStateEnded || touch.state == UIGestureRecognizerStateCancelled) {
+		if (_dragged) {
+			if (self.ended) self.ended();
+		} else if (touch.state == UIGestureRecognizerStateEnded && self.chosen) {
+			self.chosen(_held);
+		}
 		return;
 	}
 	CGPoint old = [self point:_held];
-	if (!_moved && hypot(at.x - old.x, at.y - old.y) < 8) return;
-	_moved = YES;
+	if (!_dragged && hypot(at.x - old.x, at.y - old.y) < 8) return;
+	_dragged = YES;
 	NSMutableArray *points = [_points mutableCopy];
 	points[_held * 2] = @((at.x - box.origin.x) / box.size.width);
 	points[_held * 2 + 1] = @((at.y - box.origin.y) / box.size.height);
