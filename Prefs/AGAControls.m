@@ -150,6 +150,10 @@ UIButton *AGAButton(UIView *parent, CGRect frame, NSString *title, NSString *ico
 
 #pragma mark - Colour wheel
 
+// gray, white and black carry no hue, so the last one is kept across rebuilds of the wheel
+static CGFloat AGAWheelHue;
+static uint32_t AGAWheelRgb;
+
 @implementation AGAWheel {
 	CGFloat _hue, _saturation, _brightness;
 	BOOL _ring;
@@ -166,14 +170,19 @@ UIButton *AGAButton(UIView *parent, CGRect frame, NSString *title, NSString *ico
 - (void)setRgb:(uint32_t)rgb {
 	_rgb = rgb;
 	[AGAColor(rgb) getHue:&_hue saturation:&_saturation brightness:&_brightness alpha:NULL];
+	BOOL gray = ((rgb >> 16) & 0xff) == ((rgb >> 8) & 0xff) && ((rgb >> 8) & 0xff) == (rgb & 0xff);
+	if (gray || rgb == AGAWheelRgb) _hue = AGAWheelHue;
 	[self setNeedsDisplay];
 }
-// hue corner on the lower left, white on the right, black on the upper left
+// the hue corner points at the hue on the ring, white and black follow it round
 - (void)corners:(CGPoint *)points {
 	CGPoint middle = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
 	CGFloat radius = self.bounds.size.width / 2 - 26;
-	CGFloat angles[3] = {M_PI * 2 / 3, 0, -M_PI * 2 / 3};
-	for (int i = 0; i < 3; i++) points[i] = CGPointMake(middle.x + cos(angles[i]) * radius, middle.y + sin(angles[i]) * radius);
+	CGFloat tip = (_hue - 0.25) * M_PI * 2;
+	for (int i = 0; i < 3; i++) {
+		CGFloat angle = tip - i * M_PI * 2 / 3;
+		points[i] = CGPointMake(middle.x + cos(angle) * radius, middle.y + sin(angle) * radius);
+	}
 }
 - (void)touched:(UILongPressGestureRecognizer *)touch {
 	CGPoint point = [touch locationInView:self];
@@ -193,6 +202,8 @@ UIButton *AGAButton(UIView *parent, CGRect frame, NSString *title, NSString *ico
 	CGFloat r, g, bl;
 	[[UIColor colorWithHue:_hue saturation:_saturation brightness:_brightness alpha:1] getRed:&r green:&g blue:&bl alpha:NULL];
 	_rgb = (uint32_t)lround(r * 255) << 16 | (uint32_t)lround(g * 255) << 8 | (uint32_t)lround(bl * 255);
+	AGAWheelHue = _hue;
+	AGAWheelRgb = _rgb;
 	[self setNeedsDisplay];
 	if (self.picked) self.picked(_rgb);
 	if (touch.state == UIGestureRecognizerStateEnded && self.ended) self.ended();

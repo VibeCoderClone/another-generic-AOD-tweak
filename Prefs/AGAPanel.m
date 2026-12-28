@@ -432,6 +432,7 @@
 				[weakSelf put:@"bgCorners" object:@(mask ^ bit)];
 				[weakSelf rebuild];
 			});
+			button.layer.cornerRadius = 7;
 			if (mask & bit) button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.28];
 		}
 	}
@@ -779,16 +780,17 @@
 		return button;
 	};
 	BOOL masks = [_section isEqual:@"mask"], blends = [_section isEqual:@"blend"];
+	// the default, always on top, even with the Mask section folded
+	row(@"None", nil, !mask, ^{
+		[element removeObjectForKey:@"exclude"];
+		[weakSelf.canvas maskLayer:element with:nil];
+	});
 	row(masks ? @"Mask  \u2304" : @"Mask  \u203a", nil, NO, ^{
 		__typeof__(self) me = weakSelf;
 		me->_section = masks ? nil : @"mask";
 	});
 	if (masks) {
 		UIImage *thumbnail = element ? [_canvas thumbnailOf:element side:36] : nil;
-		row(@"None", nil, !mask, ^{
-			[element removeObjectForKey:@"exclude"];
-			[weakSelf.canvas maskLayer:element with:nil];
-		});
 		// both use the layer below as the shape
 		row(@"Masking", thumbnail, mask && !excluded, ^{
 			[element removeObjectForKey:@"exclude"];
