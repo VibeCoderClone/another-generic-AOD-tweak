@@ -218,8 +218,8 @@ static void agaTapped(NSString *reason);
 	_canvas.center = CGPointMake(screen.width / 2, screen.height / 2);
 	_canvas.transform = CGAffineTransformMakeScale(_scale, _scale);
 	_canvas.userInteractionEnabled = NO;
-	_canvas.sound = YES;
 	[self.view addSubview:_canvas];
+	[_canvas resumeMedia];
 	[self loadScripts];
 	[self shift];
 	// tap to get back to the lock screen

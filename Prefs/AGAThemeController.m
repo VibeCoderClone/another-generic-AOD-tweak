@@ -1,67 +1,64 @@
 #import <PhotosUI/PhotosUI.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "AGAThemeController.h"
 #import "AGAShared.h"
+#import "AGAControls.h"
+#import "AGAPanel.h"
+#import "AGATimeline.h"
 #import "AGAInspector.h"
+#import "AGADesignIcons.h"
 #import "AGALog.h"
 #import <AVFoundation/AVFoundation.h>
 
 #pragma mark - Editor
 
-@interface AGAThemeController () <PHPickerViewControllerDelegate, UIGestureRecognizerDelegate>
+@interface AGAThemeController () <PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIGestureRecognizerDelegate>
+@end
+
+@interface AGAThemeController (Selection)
+- (void)select:(NSMutableDictionary *)element;
 @end
 
 @implementation AGAThemeController {
 	AGACanvas *_canvas;
-	UIView *_toolbar;
-	UIButton *_done, *_fit, *_finish;
-	CGFloat _zoom;
+	AGATimeline *_timeline;
+	AGAPanel *_panel;
+	UIView *_stage;
+	UIButton *_back, *_applyButton, *_add, *_shrink;
+	CGFloat _zoom, _keyboard;
 	CGPoint _pan;
-	NSMutableArray<UIButton *> *_tools;
-	CGPoint _toolbarOffset;
 	NSDictionary *_initial;
 	void (^_changed)(NSDictionary *);
+	// what is being imported: "picture", "fill" or "audio"
+	NSString *_purpose;
+	NSMutableDictionary *_shown;
+	NSUInteger _count;
+	BOOL _full;
 }
 
 - (instancetype)initWithTheme:(NSDictionary *)theme changed:(void (^)(NSDictionary *))changed {
 	if ((self = [super init])) {
 		_initial = theme;
 		_changed = changed;
+		_purpose = @"picture";
 		self.modalPresentationStyle = UIModalPresentationFullScreen;
-		self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 	}
 	return self;
 }
 
-- (UIButton *)button:(CGRect)frame title:(NSString *)title in:(UIView *)parent action:(SEL)action {
-	UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-	button.frame = frame;
-	[button setTitle:title forState:UIControlStateNormal];
-	[button setTitleColor:AGAColor(AGA_TEXT) forState:UIControlStateNormal];
-	button.titleLabel.font = [UIFont systemFontOfSize:22];
-	[button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-	[parent addSubview:button];
-	return button;
-}
-
-- (UILabel *)label:(CGRect)frame text:(NSString *)text color:(UIColor *)color in:(UIView *)parent {
-	UILabel *label = [[UILabel alloc] initWithFrame:frame];
-	label.text = text;
-	label.textColor = color;
-	label.font = [UIFont systemFontOfSize:17];
-	[parent addSubview:label];
-	return label;
-}
-
 - (void)viewDidLoad {
 	[super viewDidLoad];
-	_canvas = [[AGACanvas alloc] initWithFrame:(CGRect){CGPointZero, AGACanvasSize(_initial, self.view.bounds.size)} theme:_initial];
-	if (_initial[@"canvas"]) {
-		_canvas.layer.borderWidth = 2;
-		_canvas.layer.borderColor = AGAColor(AGA_GRAY).CGColor;
-	}
+	self.view.backgroundColor = AGAPaper();
+	self.view.tintColor = AGAColor(AGA_BLUE);
+	__weak __typeof__(self) weakSelf = self;
+
+	_stage = [UIView new];
+	_stage.backgroundColor = [AGAInk() colorWithAlphaComponent:0.14];
+	_stage.clipsToBounds = YES;
+	[self.view addSubview:_stage];
+	_canvas = [[AGACanvas alloc] initWithFrame:(CGRect){CGPointZero, AGACanvasSize(_initial, UIScreen.mainScreen.bounds.size)} theme:_initial];
 	_canvas.changed = _changed;
 	_canvas.name = self.name;
-	self.view.tintColor = AGAColor(AGA_BLUE);
 	_zoom = 1;
 	// two fingers zoom and pan, one finger keeps editing
 	UIPinchGestureRecognizer *pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinched:)];
@@ -72,119 +69,132 @@
 		gesture.delegate = self;
 		[_canvas addGestureRecognizer:gesture];
 	}
-	__weak __typeof__(self) weakSelf = self;
-	_canvas.wantsText = ^(CGPoint point) { [weakSelf askTextAt:point]; };
-	[self.view addSubview:_canvas];
+	[_stage addSubview:_canvas];
 
-	_done = [self button:CGRectMake(12, 0, 64, 44) title:@"Done" in:self.view action:@selector(close)];
-	_done.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+	_back = [UIButton buttonWithType:UIButtonTypeCustom];
+	_back.tintColor = AGAInk();
+	_back.accessibilityLabel = @"Back";
+	[_back setImage:[AGADesignIcon(@"back", 24, UIColor.blackColor, 2) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
+	[_back addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+	_applyButton = [UIButton buttonWithType:UIButtonTypeCustom];
+	_applyButton.backgroundColor = AGAInk();
+	_applyButton.layer.cornerRadius = 22;
+	_applyButton.titleLabel.font = AGAFont(15);
+	[_applyButton setTitle:@"Apply" forState:UIControlStateNormal];
+	[_applyButton setTitleColor:AGAPaper() forState:UIControlStateNormal];
+	[_applyButton addTarget:self action:@selector(applyTheme) forControlEvents:UIControlEventTouchUpInside];
 
-	_toolbar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 332, 60)];
-	_toolbar.backgroundColor = AGAColor(0x1c1c1e);
-	_toolbar.layer.cornerRadius = 16;
-	_toolbar.layer.shadowOpacity = 0.25;
-	_toolbar.layer.shadowRadius = 12;
-	_toolbar.layer.shadowOffset = CGSizeMake(0, 8);
-	UIView *grip = [[UIView alloc] initWithFrame:CGRectMake(4, 8, 20, 44)];
-	grip.accessibilityLabel = @"Drag to move toolbar";
-	UIImageView *dots = [[UIImageView alloc] initWithImage:AGAIcon(@"grip-vertical", 20, AGAColor(0x8e8e93), 2)];
-	dots.center = CGPointMake(10, 22);
-	[grip addSubview:dots];
-	[grip addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragToolbar:)]];
-	[_toolbar addSubview:grip];
-	_tools = [NSMutableArray array];
-	NSArray *names = @[@"move", @"picture", @"shape", @"pen", @"text", @"layers", @"sliders"];
-	NSArray *labels = @[@"Move", @"Picture", @"Shape", @"Pen", @"Text", @"Layers", @"Property"];
-	for (NSUInteger i = 0; i < names.count; i++) {
-		UIButton *button = [self button:CGRectMake(30 + i * 50, 8, 44, 44) title:nil in:_toolbar action:@selector(pick:)];
-		[button setImage:AGAIcon(names[i], 22, AGAColor(AGA_TEXT), 1.8) forState:UIControlStateNormal];
-		button.accessibilityLabel = labels[i];
-		button.accessibilityIdentifier = names[i];
-		button.layer.cornerRadius = 9;
-		[_tools addObject:button];
-	}
-	_tools.firstObject.backgroundColor = [UIColor colorWithWhite:1 alpha:0.14];
-	[self.view addSubview:_toolbar];
-	_fit = [self button:CGRectZero title:@"Reset zoom" in:self.view action:@selector(fit)];
-	_fit.titleLabel.font = [UIFont systemFontOfSize:15];
-	_fit.hidden = YES;
+	_timeline = [AGATimeline new];
+	_timeline.canvas = _canvas;
+	_timeline.picked = ^(NSMutableDictionary *element) { [weakSelf select:element]; };
+	_timeline.settings.menu = [self settingsMenu];
+	_timeline.settings.showsMenuAsPrimaryAction = YES;
 
-	_finish = [self button:CGRectZero title:@"Finish path" in:self.view action:@selector(finishPath)];
-	_finish.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-	_finish.hidden = YES;
-	_canvas.pathChanged = ^(NSUInteger anchors) { [weakSelf showFinish:anchors > 0]; };
-	_canvas.wantsShapeMenu = ^(NSMutableDictionary *element, CGPoint point) { [weakSelf askShapeOf:element at:point]; };
-	[self buildToolMenus];
+	_add = [UIButton buttonWithType:UIButtonTypeCustom];
+	_add.backgroundColor = AGAInk();
+	_add.tintColor = AGAPaper();
+	_add.layer.cornerRadius = 28;
+	_add.accessibilityLabel = @"Add";
+	[_add setImage:[AGADesignIcon(@"add", 26, UIColor.blackColor, 2.5) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
+	[_add addTarget:self action:@selector(showAdd) forControlEvents:UIControlEventTouchUpInside];
+
+	_shrink = [UIButton buttonWithType:UIButtonTypeSystem];
+	[_shrink setTitle:@"Exit full screen" forState:UIControlStateNormal];
+	_shrink.hidden = YES;
+	[_shrink addTarget:self action:@selector(toggleFull) forControlEvents:UIControlEventTouchUpInside];
+
+	_panel = [AGAPanel new];
+	_panel.canvas = _canvas;
+	_panel.host = self;
+	_panel.hidden = YES;
+	_panel.request = ^(NSString *what) { [weakSelf request:what]; };
+	_panel.closed = ^{ [weakSelf.view setNeedsLayout]; };
+	_panel.stepAside = ^(double seconds) { [weakSelf stepAside:seconds]; };
+	for (UIView *view in @[_timeline, _back, _applyButton, _add, _shrink, _panel]) [self.view addSubview:view];
+
+	_canvas.edited = ^{ [weakSelf edited]; };
+	_canvas.ticked = ^(double time) { [weakSelf ticked]; };
+	_canvas.wantsShapeMenu = ^(NSMutableDictionary *element, CGPoint point) { [weakSelf select:element]; };
+	[_timeline reload];
+	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];
 }
 
-- (void)showFinish:(BOOL)show {
-	_finish.hidden = !show;
-}
-
-- (void)finishPath {
-	[_canvas finishPath];
-}
-
-static NSArray<NSArray *> *AGAShapeChoices(void) {
-	return @[@[@"rect", @"Rectangle", @"rectangle-horizontal"], @[@"square", @"Square", @"square"], @[@"circle", @"Circle", @"circle"], @[@"star", @"Star", @"star"]];
-}
-
-// holding the Shape or Pen button lists its variants, a tap still just picks the tool
-- (void)buildToolMenus {
+- (UIMenu *)settingsMenu {
 	__weak __typeof__(self) weakSelf = self;
 	__weak AGACanvas *canvas = _canvas;
-	for (UIButton *button in _tools) {
-		BOOL shape = [button.accessibilityIdentifier isEqualToString:@"shape"];
-		if (!shape && ![button.accessibilityIdentifier isEqualToString:@"pen"]) continue;
-		NSMutableArray *actions = [NSMutableArray array];
-		__weak UIButton *weakButton = button;
-		for (NSArray *choice in shape ? AGAShapeChoices() : @[@[@"pencil", @"Pencil", @"pencil"], @[@"vector", @"Vector pen", @"spline"]]) {
-			UIAction *action = [UIAction actionWithTitle:choice[1] image:AGAMenuIcon(choice[2]) identifier:nil handler:^(UIAction *ignored) {
-				[weakSelf choose:choice[0] shape:shape from:weakButton];
-			}];
-			action.state = [choice[0] isEqual:shape ? canvas.shape : canvas.pen] ? UIMenuElementStateOn : UIMenuElementStateOff;
-			[actions addObject:action];
-		}
-		button.menu = [UIMenu menuWithTitle:shape ? @"Shape" : @"Pen" children:actions];
-		button.showsMenuAsPrimaryAction = NO;
+	UIAction *(^action)(NSString *, void (^)(void)) = ^(NSString *title, void (^run)(void)) {
+		return [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *ignored) { run(); }];
+	};
+	return [UIMenu menuWithChildren:@[
+		action(@"Layers", ^{ [AGALayers presentFrom:weakSelf canvas:canvas picked:^{ [weakSelf select:canvas.selected]; }]; }),
+		action(@"Properties", ^{ [AGAInspector presentFrom:weakSelf canvas:canvas]; }),
+		action(@"Full screen canvas", ^{ [weakSelf toggleFull]; }),
+		action(@"Reset zoom", ^{ [weakSelf fit]; }),
+		action(@"Go to start", ^{ canvas.time = 0; }),
+		action(@"Reset clock and date", ^{ [canvas reset]; }),
+	]];
+}
+
+// rebuilding the clips on every save is only needed when something changed shape
+- (void)edited {
+	[_timeline reload];
+	if (_canvas.selected != _shown || _canvas.elements.count != _count) {
+		_shown = _canvas.selected;
+		_count = _canvas.elements.count;
+		// the pen and hand pages keep the panel while they draw
+		if (_canvas.showsCursor || [_canvas.tool isEqual:@"pen"]) return;
+		if (_shown && _panel.hidden) [_panel show:@"select"];
+		else if (!_shown && !_panel.hidden) [_panel dismiss];
+		[self.view setNeedsLayout];
 	}
 }
 
-- (void)choose:(NSString *)name shape:(BOOL)shape from:(UIButton *)button {
-	NSMutableDictionary *selected = _canvas.selected;
-	if (shape) {
-		_canvas.shape = name;
-		// a selected shape is changed in place, otherwise this is what gets drawn next
-		if ([selected[@"type"] isEqual:@"shape"] && ![_canvas flag:@"locked" of:selected]) [_canvas setShape:name of:selected];
-		else [self pick:button];
-	} else {
-		_canvas.pen = name;
-		[self pick:button];
-	}
-	[self buildToolMenus];
+- (void)ticked {
+	[_timeline update];
 }
 
-- (void)askShapeOf:(NSMutableDictionary *)element at:(CGPoint)point {
-	UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Change shape" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-	for (NSArray *choice in AGAShapeChoices()) {
-		[sheet addAction:[UIAlertAction actionWithTitle:choice[1] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-			[self->_canvas setShape:choice[0] of:element];
-		}]];
-	}
-	[sheet addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-		self->_canvas.selected = element;
-		[self->_canvas removeSelected];
-	}]];
-	[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-	sheet.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-	sheet.popoverPresentationController.sourceView = _canvas;
-	sheet.popoverPresentationController.sourceRect = (CGRect){point, {1, 1}};
-	// the property or layer sheet may be open above the canvas
-	[(self.presentedViewController ?: self) presentViewController:sheet animated:YES completion:nil];
+- (void)select:(NSMutableDictionary *)element {
+	_canvas.selected = element;
+	_shown = element;
+	[_panel show:@"select"];
+	[_timeline reload];
+	[self.view setNeedsLayout];
 }
 
-- (void)highlight:(NSString *)name {
-	for (UIButton *tool in _tools) tool.backgroundColor = [tool.accessibilityIdentifier isEqualToString:name] ? [UIColor colorWithWhite:1 alpha:0.14] : UIColor.clearColor;
+- (void)showAdd {
+	_canvas.selected = nil;
+	_shown = nil;
+	[_panel show:@"add"];
+	[self.view setNeedsLayout];
+}
+
+- (void)stepAside:(double)seconds {
+	_panel.hidden = YES;
+	__weak __typeof__(self) weakSelf = self;
+	UIControl *cancel = [[UIControl alloc] initWithFrame:self.view.bounds];
+	__weak UIControl *weakCancel = cancel;
+	void (^restore)(void) = ^{
+		__typeof__(self) me = weakSelf;
+		if (!me || !weakCancel) return;
+		[weakCancel removeFromSuperview];
+		[me->_canvas clearAnimations];
+		me->_panel.hidden = NO;
+	};
+	[cancel addAction:[UIAction actionWithHandler:^(UIAction *action) { restore(); }] forControlEvents:UIControlEventTouchUpInside];
+	[self.view addSubview:cancel];
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), restore);
+}
+
+- (void)keyboard:(NSNotification *)note {
+	CGRect frame = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+	_keyboard = MAX(0, self.view.bounds.size.height - [self.view convertRect:frame fromView:nil].origin.y);
+	[self.view setNeedsLayout];
+}
+
+- (void)toggleFull {
+	_full = !_full;
+	[self fit];
+	[self.view setNeedsLayout];
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)first shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)second {
@@ -192,36 +202,37 @@ static NSArray<NSArray *> *AGAShapeChoices(void) {
 }
 
 - (void)applyZoom {
-	CGSize size = self.view.bounds.size;
-	CGSize design = AGACanvasSize(_initial, size);
-	// an iPad canvas is first shrunk to fit this screen
+	CGSize size = _stage.bounds.size;
+	CGSize design = AGACanvasSize(_initial, UIScreen.mainScreen.bounds.size);
 	CGFloat scale = _zoom * MIN(size.width / design.width, size.height / design.height);
+	if (scale <= 0) return;
 	CGFloat x = MAX(0, (design.width * scale - size.width) / 2), y = MAX(0, (design.height * scale - size.height) / 2);
 	_pan = CGPointMake(MIN(x, MAX(-x, _pan.x)), MIN(y, MAX(-y, _pan.y)));
 	_canvas.transform = CGAffineTransformIdentity;
 	_canvas.bounds = (CGRect){CGPointZero, design};
 	_canvas.center = CGPointMake(size.width / 2 + _pan.x, size.height / 2 + _pan.y);
 	_canvas.transform = CGAffineTransformMakeScale(scale, scale);
-	_fit.hidden = _zoom <= 1;
+	_canvas.handleScale = 1 / scale;
+	[_canvas setNeedsDisplay];
 }
 
-// zooms around the point between the fingers, not the middle of the screen
+// zooms around the point between the fingers, not the middle of the preview
 - (void)pinched:(UIPinchGestureRecognizer *)pinch {
 	CGFloat factor = pinch.scale;
 	pinch.scale = 1;
 	// with one finger lifted the location jumps
 	if (pinch.numberOfTouches < 2) return;
-	CGFloat zoom = MIN(5, MAX(1, _zoom * factor)), change = zoom / _zoom;
-	CGPoint focus = [pinch locationInView:self.view];
-	CGPoint middle = CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds));
+	CGFloat zoom = MIN(8, MAX(1, _zoom * factor)), change = zoom / _zoom;
+	CGPoint focus = [pinch locationInView:_stage];
+	CGPoint middle = CGPointMake(CGRectGetMidX(_stage.bounds), CGRectGetMidY(_stage.bounds));
 	_pan = CGPointMake(focus.x - (focus.x - middle.x - _pan.x) * change - middle.x, focus.y - (focus.y - middle.y - _pan.y) * change - middle.y);
 	_zoom = zoom;
 	[self applyZoom];
 }
 
 - (void)panned:(UIPanGestureRecognizer *)pan {
-	CGPoint move = [pan translationInView:self.view];
-	[pan setTranslation:CGPointZero inView:self.view];
+	CGPoint move = [pan translationInView:_stage];
+	[pan setTranslation:CGPointZero inView:_stage];
 	if (pan.numberOfTouches < 2) return;
 	_pan = CGPointMake(_pan.x + move.x, _pan.y + move.y);
 	[self applyZoom];
@@ -229,65 +240,89 @@ static NSArray<NSArray *> *AGAShapeChoices(void) {
 
 - (void)fit {
 	_zoom = 1;
+	_pan = CGPointZero;
 	[self applyZoom];
 }
 
 - (void)viewDidLayoutSubviews {
 	[super viewDidLayoutSubviews];
 	CGSize size = self.view.bounds.size;
-	_done.frame = CGRectMake(12, self.view.safeAreaInsets.top, 64, 44);
-	// narrower buttons on small screens, so all of them fit
-	CGFloat step = MIN(50, floor((size.width - 48) / _tools.count));
-	_toolbar.bounds = CGRectMake(0, 0, 32 + step * _tools.count, 60);
-	[_tools enumerateObjectsUsingBlock:^(UIButton *button, NSUInteger i, BOOL *stop) {
-		button.frame = CGRectMake(30 + i * step, 8, MIN(44, step), 44);
-	}];
-	_toolbar.center = CGPointMake(size.width / 2 + _toolbarOffset.x, size.height - 58 + _toolbarOffset.y);
-	_finish.frame = CGRectMake(size.width / 2 - 60, self.view.safeAreaInsets.top, 120, 44);
-	_fit.frame = CGRectMake(size.width - 112, self.view.safeAreaInsets.top, 100, 44);
+	UIEdgeInsets safe = self.view.safeAreaInsets;
+	_back.frame = CGRectMake(12, safe.top, 44, 44);
+	CGFloat apply = 90;
+	_applyButton.frame = CGRectMake(size.width - 12 - apply, safe.top, apply, 44);
+	CGFloat top = safe.top + 52, height = _full ? size.height - top - safe.bottom - 52 : MAX(220, size.height * 0.26);
+	_stage.frame = CGRectMake(0, top, size.width, height);
+	_timeline.frame = CGRectMake(0, top + height, size.width, MAX(0, size.height - top - height));
+	_timeline.hidden = _add.hidden = _full;
+	_shrink.hidden = !_full;
+	_shrink.frame = CGRectMake(size.width / 2 - 80, size.height - safe.bottom - 48, 160, 44);
+	_add.frame = CGRectMake(20, size.height - MAX(safe.bottom, 20) - 56, 56, 56);
+	CGFloat width = MIN(size.width, 500), tall = width / 390 * 380;
+	_panel.frame = CGRectMake((size.width - width) / 2, size.height - tall - _keyboard, width, tall);
 	[self applyZoom];
-	[_canvas setNeedsDisplay];
 }
 
-- (void)dragToolbar:(UIPanGestureRecognizer *)pan {
-	CGPoint move = [pan translationInView:self.view];
-	[pan setTranslation:CGPointZero inView:self.view];
-	CGSize size = self.view.bounds.size;
-	CGFloat limit = MAX(0, (size.width - _toolbar.bounds.size.width) / 2);
-	_toolbarOffset.x = MIN(limit, MAX(-limit, _toolbarOffset.x + move.x));
-	_toolbarOffset.y = MIN(0, MAX(130 - size.height, _toolbarOffset.y + move.y));
-	[self.view setNeedsLayout];
-}
+#pragma mark - Importing
 
-- (void)pick:(UIButton *)button {
-	NSString *name = button.accessibilityIdentifier;
-	if ([name isEqualToString:@"sliders"] || [name isEqualToString:@"layers"]) {
-		[_canvas finishPath];
-		void (^show)(void) = ^{
-			if ([name isEqualToString:@"layers"]) {
-				__weak __typeof__(self) weakSelf = self;
-				[AGALayers presentFrom:self canvas:self->_canvas picked:^{ [weakSelf highlight:@"move"]; }];
-			} else {
-				[AGAInspector presentFrom:self canvas:self->_canvas];
-			}
-		};
-		if (self.presentedViewController) [self dismissViewControllerAnimated:YES completion:show];
-		else show();
-		return;
-	}
-	if ([name isEqualToString:@"picture"]) {
+- (void)request:(NSString *)what {
+	_purpose = [what hasPrefix:@"fill-"] ? @"fill" : [what hasPrefix:@"audio-"] ? @"audio" : @"picture";
+	if ([what hasSuffix:@"gallery"]) {
 		PHPickerConfiguration *configuration = [PHPickerConfiguration new];
-		configuration.filter = [PHPickerFilter anyFilterMatchingSubfilters:@[PHPickerFilter.imagesFilter, PHPickerFilter.videosFilter]];
+		configuration.filter = [_purpose isEqual:@"fill"] ? PHPickerFilter.imagesFilter : [PHPickerFilter anyFilterMatchingSubfilters:@[PHPickerFilter.imagesFilter, PHPickerFilter.videosFilter]];
 		// hand over the original file, not a converted copy
 		configuration.preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCurrent;
 		PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
 		picker.delegate = self;
 		picker.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 		[self presentViewController:picker animated:YES completion:nil];
+	} else if ([what hasSuffix:@"files"]) {
+		NSArray *types = [_purpose isEqual:@"audio"] ? @[UTTypeAudio] : [_purpose isEqual:@"fill"] ? @[UTTypeImage] : @[UTTypeImage, UTTypeMovie];
+		UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
+		picker.delegate = self;
+		[self presentViewController:picker animated:YES completion:nil];
+	} else {
+		UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Absolute path" message:nil preferredStyle:UIAlertControllerStyleAlert];
+		[alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+			field.placeholder = @"/var/mobile/…";
+			field.autocorrectionType = UITextAutocorrectionTypeNo;
+			field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+		}];
+		__weak UIAlertController *weakAlert = alert;
+		[alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+		[alert addAction:[UIAlertAction actionWithTitle:@"Import" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+			[self importFile:[NSURL fileURLWithPath:weakAlert.textFields.firstObject.text ?: @""]];
+		}]];
+		[self presentViewController:alert animated:YES completion:nil];
+	}
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+	if (urls.firstObject) [self importFile:urls.firstObject];
+}
+
+// copies the file into the media folder, then treats it like a gallery pick
+- (void)importFile:(NSURL *)source {
+	NSFileManager *files = NSFileManager.defaultManager;
+	[files createDirectoryAtPath:AGA_MEDIA_DIR withIntermediateDirectories:YES attributes:nil error:nil];
+	NSString *extension = source.pathExtension.lowercaseString;
+	UTType *type = [UTType typeWithFilenameExtension:extension];
+	BOOL gif = [extension isEqual:@"gif"], movie = [type conformsToType:UTTypeMovie], audio = [_purpose isEqual:@"audio"];
+	NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:extension.length ? extension : @"bin"];
+	NSString *path = movie && !audio ? [NSTemporaryDirectory() stringByAppendingPathComponent:name] : [AGA_MEDIA_DIR stringByAppendingPathComponent:name];
+	if (![_purpose isEqual:@"fill"] && (audio || gif || movie)) {
+		[files copyItemAtPath:source.path toPath:path error:nil];
+		if (audio) {
+			[_canvas add:@"audio" frame:CGRectMake(0, 0, 1, 1) extra:@{@"media": name, @"kind": @"audio", @"name": source.lastPathComponent}];
+			_canvas.sound = YES;
+		} else if (gif) {
+			[self addPicture:[UIImage imageWithContentsOfFile:path] media:name kind:@"gif"];
+		} else {
+			[self importVideo:[NSURL fileURLWithPath:path]];
+		}
 		return;
 	}
-	[self highlight:name];
-	_canvas.tool = name;
+	[self addPicture:[UIImage imageWithContentsOfFile:source.path] media:nil kind:@"photo"];
 }
 
 // whether any pixel is really see-through, many PNGs only claim an alpha channel
@@ -325,6 +360,12 @@ static NSData *AGAShrink(UIImage *image) {
 			UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Couldn't import that file" message:nil preferredStyle:UIAlertControllerStyleAlert];
 			[alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
 			[self presentViewController:alert animated:YES completion:nil];
+			return;
+		}
+		if ([self->_purpose isEqual:@"fill"]) {
+			self->_canvas.selected[@"fillImage"] = AGAShrink(image);
+			self->_canvas.selected[@"fill"] = @"media";
+			[self->_canvas save];
 			return;
 		}
 		NSMutableDictionary *extra = [NSMutableDictionary dictionaryWithObject:AGAShrink(image) forKey:@"image"];
@@ -421,23 +462,24 @@ static NSData *AGAShrink(UIImage *image) {
 	}];
 }
 
-- (void)askTextAt:(CGPoint)point {
-	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Add text" message:nil preferredStyle:UIAlertControllerStyleAlert];
-	[alert addTextFieldWithConfigurationHandler:^(UITextField *field) { field.placeholder = @"Hello"; }];
-	__weak UIAlertController *weakAlert = alert;
-	[alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-	[alert addAction:[UIAlertAction actionWithTitle:@"Add" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-		NSString *text = weakAlert.textFields.firstObject.text;
-		if (!text.length) return;
-		CGSize size = [text sizeWithAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:34 weight:UIFontWeightSemibold]}];
-		[self->_canvas add:@"text" frame:CGRectMake(point.x, point.y, ceil(size.width) + 2, 40.8) extra:@{@"text": text}];
-	}]];
-	alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-	[self presentViewController:alert animated:YES completion:nil];
+- (void)applyTheme {
+	[_canvas finishPath];
+	[_canvas save];
+	// the saved theme is what gets applied, not the one the editor opened with
+	NSMutableDictionary *theme = [_canvas.theme mutableCopy];
+	theme[@"elements"] = [[NSArray alloc] initWithArray:_canvas.elements copyItems:YES];
+	theme[@"groups"] = _canvas.groups.count ? [[NSArray alloc] initWithArray:_canvas.groups copyItems:YES] : nil;
+	if (self.apply) self.apply(theme);
+	[_applyButton setTitle:@"Applied" forState:UIControlStateNormal];
+	__weak UIButton *button = _applyButton;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		[button setTitle:@"Apply" forState:UIControlStateNormal];
+	});
 }
 
 - (void)close {
 	[_canvas finishPath];
+	[_canvas pause];
 	// from the presenter, so an open property sheet goes away too
 	[self.presentingViewController dismissViewControllerAnimated:YES completion:nil];
 }
@@ -450,10 +492,6 @@ static NSData *AGAShrink(UIImage *image) {
 - (void)viewDidDisappear:(BOOL)animated {
 	[super viewDidDisappear:animated];
 	_canvas.sound = NO;
-}
-
-- (UIStatusBarStyle)preferredStatusBarStyle {
-	return UIStatusBarStyleLightContent;
 }
 
 @end

@@ -72,6 +72,36 @@ static inline BOOL AGALocksAspect(NSDictionary *element) {
 // hidden or locked, by itself or by its group
 - (BOOL)flag:(NSString *)key of:(NSDictionary *)element;
 
+#pragma mark Timeline. "start" and "duration" are seconds, no duration means forever
+// the playhead. It has no end
+@property (nonatomic) double time;
+@property (nonatomic, readonly) BOOL playing;
+@property (nonatomic, copy) void (^ticked)(double time);
+// runs after every save and after a tap that may have changed the selection
+@property (nonatomic, copy) void (^edited)(void);
+- (void)play;
+- (void)pause;
+// any element has a clip range or keyframes
+- (BOOL)timed;
+- (BOOL)onAir:(NSDictionary *)element;
+// sets the value, and the keyframe at the playhead when the property is animated
+- (void)set:(NSString *)key value:(id)value of:(NSMutableDictionary *)element;
+- (id)read:(NSString *)key of:(NSDictionary *)element;
+- (void)addKey:(NSString *)key of:(NSMutableDictionary *)element;
+- (void)splitSelected;
+- (void)trimSelected:(BOOL)keepLater;
+
+// how much bigger handles are drawn, for a canvas that is shown small
+@property (nonatomic) CGFloat handleScale;
+// the trackpad's pointer for the vector pen
+@property (nonatomic) BOOL showsCursor;
+@property (nonatomic) CGPoint cursor;
+- (void)addAnchorAtCursor;
+- (void)bendLastAnchor:(CGPoint)move;
+- (void)moveNearestAnchor:(CGPoint)move;
+// the layer blended over the ones below it
+- (UIImage *)blendPreviewOf:(NSDictionary *)element mode:(CGBlendMode)mode side:(CGFloat)side;
+
 // what the Shape tool draws: "rect", "square", "circle" or "star"
 @property (nonatomic, copy) NSString *shape;
 - (void)setShape:(NSString *)shape of:(NSMutableDictionary *)element;

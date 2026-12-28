@@ -1,0 +1,18 @@
+#import "AGACanvas.h"
+
+// The dark sheet at the bottom of the editor. Every page is laid out on the
+// design's 390 x 380 grid and scaled to the screen
+@interface AGAPanel : UIView
+@property (nonatomic, weak) AGACanvas *canvas;
+@property (nonatomic, weak) UIViewController *host;
+// "gallery", "files", "path", "audio-files", "audio-path", "fill-gallery", "fill-files", "fill-path"
+@property (nonatomic, copy) void (^request)(NSString *what);
+@property (nonatomic, copy) void (^closed)(void);
+// hides the panel while a script plays, for this many seconds or until a tap
+@property (nonatomic, copy) void (^stepAside)(double seconds);
+// "add", "select", "text", "script", "pen"
+- (void)show:(NSString *)page;
+- (void)dismiss;
+// the page that suits the selected element
+- (void)showSpecial;
+@end

@@ -401,6 +401,10 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 		AGAUpdate(identifier, data, NO);
 	}];
 	editor.name = self.item[@"name"];
+	editor.apply = ^(NSDictionary *data) {
+		AGASet(@"theme", data);
+		AGASet(@"activeTheme", identifier);
+	};
 	[self presentViewController:editor animated:YES completion:nil];
 }
 - (void)viewDidLayoutSubviews {
@@ -603,6 +607,10 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 		AGAUpdate(identifier, data, YES);
 	}];
 	editor.name = theme[@"name"];
+	editor.apply = ^(NSDictionary *data) {
+		AGASet(@"theme", data);
+		AGASet(@"activeTheme", identifier);
+	};
 	[self presentViewController:editor animated:YES completion:nil];
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {

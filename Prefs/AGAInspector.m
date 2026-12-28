@@ -21,7 +21,9 @@ static NSString *AGAName(NSDictionary *element) {
 	if ([type isEqual:@"shape"]) return shapes[element[@"shape"] ?: @"rect"] ?: @"Shape";
 	if ([element[@"vector"] boolValue]) return @"Vector path";
 	if ([type isEqual:@"text"]) return [NSString stringWithFormat:@"Text: %@", element[@"text"]];
-	return names[type];
+	if ([type isEqual:@"audio"]) return element[@"name"] ?: @"Audio";
+	if ([type isEqual:@"null"]) return element[@"name"] ?: @"Null";
+	return names[type] ?: @"Layer";
 }
 
 @implementation AGAInspector {
