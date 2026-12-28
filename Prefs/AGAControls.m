@@ -208,16 +208,28 @@ static uint32_t AGAWheelRgb;
 	if (self.picked) self.picked(_rgb);
 	if (touch.state == UIGestureRecognizerStateEnded && self.ended) self.ended();
 }
+// the hue ring never changes, so it is drawn once
+- (UIImage *)ring {
+	static UIImage *ring;
+	CGSize size = self.bounds.size;
+	if (ring && CGSizeEqualToSize(ring.size, size)) return ring;
+	CGPoint middle = CGPointMake(size.width / 2, size.height / 2);
+	CGFloat radius = size.width / 2 - 12;
+	ring = [[[UIGraphicsImageRenderer alloc] initWithSize:size] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+		for (int i = 0; i < 360; i++) {
+			UIBezierPath *arc = [UIBezierPath bezierPathWithArcCenter:middle radius:radius startAngle:(i - 90) * M_PI / 180 endAngle:(i - 88.5) * M_PI / 180 clockwise:YES];
+			arc.lineWidth = 24;
+			[[UIColor colorWithHue:i / 360.0 saturation:1 brightness:1 alpha:1] setStroke];
+			[arc stroke];
+		}
+	}];
+	return ring;
+}
 - (void)drawRect:(CGRect)rect {
 	CGContextRef context = UIGraphicsGetCurrentContext();
 	CGPoint middle = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
 	CGFloat radius = self.bounds.size.width / 2 - 12;
-	for (int i = 0; i < 360; i++) {
-		UIBezierPath *arc = [UIBezierPath bezierPathWithArcCenter:middle radius:radius startAngle:(i - 90) * M_PI / 180 endAngle:(i - 88.5) * M_PI / 180 clockwise:YES];
-		arc.lineWidth = 24;
-		[[UIColor colorWithHue:i / 360.0 saturation:1 brightness:1 alpha:1] setStroke];
-		[arc stroke];
-	}
+	[[self ring] drawAtPoint:CGPointZero];
 	CGPoint p[3];
 	[self corners:p];
 	CGContextSaveGState(context);
@@ -226,16 +238,21 @@ static uint32_t AGAWheelRgb;
 	[triangle addLineToPoint:p[1]];
 	[triangle addLineToPoint:p[2]];
 	[triangle addClip];
-	// lines from the black corner, each running from hue to white
-	for (int i = 0; i <= 80; i++) {
-		double v = i / 80.0;
-		for (int j = 0; j < 40; j++) {
-			double s = j / 39.0;
-			CGPoint at = CGPointMake(p[2].x + v * (s * (p[0].x - p[2].x) + (1 - s) * (p[1].x - p[2].x)), p[2].y + v * (s * (p[0].y - p[2].y) + (1 - s) * (p[1].y - p[2].y)));
-			[[UIColor colorWithHue:_hue saturation:s brightness:v alpha:1] setFill];
-			CGContextFillRect(context, CGRectMake(at.x - 2.5, at.y - 2.5, 5, 5));
-		}
+	// black, then the hue and white each fade in towards their own corner and add up
+	[UIColor.blackColor setFill];
+	[triangle fill];
+	CGContextSetBlendMode(context, kCGBlendModePlusLighter);
+	CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+	UIColor *tips[2] = {[UIColor colorWithHue:_hue saturation:1 brightness:1 alpha:1], [UIColor colorWithRed:1 green:1 blue:1 alpha:1]};
+	for (int i = 0; i < 2; i++) {
+		CGPoint other = p[1 - i];
+		CGPoint base = CGPointMake((other.x + p[2].x) / 2, (other.y + p[2].y) / 2);
+		NSArray *stops = @[(id)[UIColor colorWithRed:0 green:0 blue:0 alpha:1].CGColor, (id)tips[i].CGColor];
+		CGGradientRef shade = CGGradientCreateWithColors(space, (__bridge CFArrayRef)stops, NULL);
+		CGContextDrawLinearGradient(context, shade, base, p[i], 0);
+		CGGradientRelease(shade);
 	}
+	CGColorSpaceRelease(space);
 	CGContextRestoreGState(context);
 	double a = _brightness * _saturation, b = _brightness - a, angle = (_hue - 0.25) * M_PI * 2;
 	CGPoint marks[2] = {

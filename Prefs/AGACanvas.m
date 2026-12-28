@@ -168,6 +168,8 @@ static UIImage *AGAGif(NSString *path) {
 @property (nonatomic, strong) UIView *media;
 // room around the frame for strokes, backgrounds and shadows
 @property (nonatomic) CGFloat spill;
+// what was last drawn, so moving a layer doesn't redraw it
+@property (nonatomic, strong) NSArray *look;
 @end
 
 @interface AGACanvas (Drawing)
@@ -182,6 +184,7 @@ static UIImage *AGAGif(NSString *path) {
 
 // an inverted mask: everything except the other layer's shape
 @interface AGAHoleView : UIView
+@property (nonatomic, strong) NSArray *look;
 @property (nonatomic, weak) AGAElementView *base;
 @property (nonatomic, weak) AGAElementView *owner;
 @end
@@ -334,11 +337,23 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (NSString *)textOf:(NSDictionary *)element {
-	NSDateFormatter *formatter = [NSDateFormatter new];
-	[formatter setLocalizedDateFormatFromTemplate:[element[@"type"] isEqual:@"time"] ? @"jmm" : @"EEEEMMMMd"];
-	if ([element[@"type"] isEqual:@"time"]) {
+	// making a formatter is slow and this runs many times a frame
+	static NSMutableDictionary *formatters;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		formatters = [NSMutableDictionary dictionary];
+		for (NSNotificationName name in @[NSCurrentLocaleDidChangeNotification, NSSystemTimeZoneDidChangeNotification]) {
+			[NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { [formatters removeAllObjects]; }];
+		}
+	});
+	BOOL time = [element[@"type"] isEqual:@"time"];
+	NSDateFormatter *formatter = formatters[@(time)];
+	if (!formatter) {
+		formatter = [NSDateFormatter new];
+		[formatter setLocalizedDateFormatFromTemplate:time ? @"jmm" : @"EEEEMMMMd"];
 		// no AM/PM, like the lock screen
-		formatter.dateFormat = [[formatter.dateFormat stringByReplacingOccurrencesOfString:@"a" withString:@""] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+		if (time) formatter.dateFormat = [[formatter.dateFormat stringByReplacingOccurrencesOfString:@"a" withString:@""] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+		formatters[@(time)] = formatter;
 	}
 	return [formatter stringFromDate:NSDate.date];
 }
@@ -762,6 +777,29 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	view.media.frame = [self contentOf:element in:CGRectInset(view.bounds, view.spill, view.spill)];
 }
 
+// everything that changes the pixels. position, rotation and opacity don't, the view handles those
+- (NSArray *)lookOf:(AGAElementView *)view {
+	NSDictionary *element = view.element;
+	NSMutableDictionary *own = [NSMutableDictionary dictionaryWithDictionary:element];
+	for (NSString *key in element[@"keys"]) own[key] = [self keyed:key of:element];
+	NSDictionary *live = [_live objectForKey:element];
+	if (live) [own addEntriesFromDictionary:live];
+	[own removeObjectsForKeys:@[@"keys", @"x", @"y", @"z", @"rot", @"scale", @"skewX", @"alpha", @"hidden", @"locked", @"blend", @"start", @"duration"]];
+	if (AGAIsLabel(element)) {
+		own[@"shownText"] = [self textOf:element];
+		own[@"themeColor"] = _theme[@"color"] ?: @0;
+		own[@"themeFont"] = _theme[element[@"type"]] ?: @0;
+	}
+	return @[own, NSStringFromCGSize(view.bounds.size), @(view.spill)];
+}
+
+- (void)redraw:(AGAElementView *)view {
+	NSArray *look = [self lookOf:view];
+	if ([look isEqual:view.look]) return;
+	view.look = look;
+	[view setNeedsDisplay];
+}
+
 - (void)finish:(AGAElementView *)view maskedBy:(AGAElementView *)base {
 	NSDictionary *element = view.element;
 	// hiding a mask hides what it masks
@@ -778,7 +816,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		gif.layer.speed = [self value:@"speed" of:element] / 100;
 	}
 	[self mask:view with:base];
-	[view setNeedsDisplay];
+	[self redraw:view];
 }
 
 // The mask is a second copy of the lower layer's outline, only its alpha counts.
@@ -795,7 +833,12 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		hole.owner = view;
 		hole.frame = view.bounds;
 		view.maskView = hole;
-		[hole setNeedsDisplay];
+		NSArray *look = @[[self lookOf:base], NSStringFromCGPoint(CGPointMake(base.center.x - view.center.x, base.center.y - view.center.y)),
+			NSStringFromCGAffineTransform(base.transform), NSStringFromCGAffineTransform(view.transform), NSStringFromCGRect(view.bounds)];
+		if (![look isEqual:hole.look]) {
+			hole.look = look;
+			[hole setNeedsDisplay];
+		}
 		return;
 	}
 	AGAElementView *mask = [view.maskView isKindOfClass:AGAElementView.class] ? (AGAElementView *)view.maskView : nil;
@@ -818,7 +861,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	mask.bounds = base.bounds;
 	mask.center = CGPointMake(CGRectGetMidX(view.bounds) + offset.x, CGRectGetMidY(view.bounds) + offset.y);
 	mask.transform = CGAffineTransformMakeRotation([self value:@"rot" of:base.element] * M_PI / 180 - turn);
-	[mask setNeedsDisplay];
+	[self redraw:mask];
 }
 
 // "maskID" names the masking layer's "uid", so the pair survives reordering
@@ -935,7 +978,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		if ([element[@"type"] isEqual:@"picture"]) {
 			// videos and GIFs show their poster
 			[[UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:[self value:@"radius" of:element]] addClip];
-			[[UIImage imageWithData:element[@"image"]] drawInRect:[self contentOf:element in:bounds]];
+			[[self imageFor:element[@"image"]] drawInRect:[self contentOf:element in:bounds]];
 		} else {
 			[self drawElement:element in:bounds];
 		}
@@ -973,8 +1016,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		else [path fill];
 	} else if ([type isEqual:@"picture"]) {
 		if (element[@"media"] || width > 0 || !element[@"image"]) return;
-		UIImage *image = [_images objectForKey:element[@"image"]];
-		if (!image && (image = [UIImage imageWithData:element[@"image"]])) [_images setObject:image forKey:element[@"image"]];
+		UIImage *image = [self imageFor:element[@"image"]];
 		[image drawInRect:[self contentOf:element in:bounds]];
 	} else if ([type isEqual:@"pen"]) {
 		CGFloat line = [self value:@"line" of:element];
@@ -982,6 +1024,13 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		if ([element[@"vector"] boolValue]) [self stylePen:AGAVectorPath(element[@"points"], inner, [element[@"closed"] boolValue]) width:line + width * 2 color:color];
 		else [self strokePoints:element[@"points"] in:inner width:line + width * 2 color:color];
 	}
+}
+
+- (UIImage *)imageFor:(NSData *)data {
+	if (!data) return nil;
+	UIImage *image = [_images objectForKey:data];
+	if (!image && (image = [UIImage imageWithData:data])) [_images setObject:image forKey:data];
+	return image;
 }
 
 - (UIColor *)color:(NSString *)key of:(NSDictionary *)element fallback:(uint32_t)fallback {
@@ -1003,8 +1052,14 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	if ([fill isEqual:@"none"]) return;
 	CGContextRef context = UIGraphicsGetCurrentContext();
 	UIColor *solid = AGAColor([self value:@"color" of:element]);
+	// a plain opaque fill needs no offscreen layer
+	double opacity = [self value:@"fillAlpha" of:element];
+	if (opacity >= 100 && ![fill isEqual:@"gradient"] && ![fill isEqual:@"media"]) {
+		[self drawBody:element in:bounds color:solid width:0];
+		return;
+	}
 	CGContextSaveGState(context);
-	CGContextSetAlpha(context, [self value:@"fillAlpha" of:element] / 100);
+	CGContextSetAlpha(context, opacity / 100);
 	CGContextBeginTransparencyLayer(context, NULL);
 	[self drawBody:element in:bounds color:solid width:0];
 	BOOL gradient = [fill isEqual:@"gradient"], media = [fill isEqual:@"media"] && element[@"fillImage"];
@@ -1013,7 +1068,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		CGContextBeginTransparencyLayer(context, NULL);
 		CGContextSetBlendMode(context, kCGBlendModeNormal);
 		if (media) {
-			[[UIImage imageWithData:element[@"fillImage"]] drawInRect:bounds];
+			[[self imageFor:element[@"fillImage"]] drawInRect:bounds];
 		} else {
 			NSArray *colors = element[@"grad"] ?: @[@0x007aff, @0xaf52de], *at = element[@"gradPoints"] ?: @[@0, @0, @1, @1];
 			NSArray *stops = @[(id)AGAColor([colors[0] unsignedIntValue]).CGColor, (id)AGAColor([colors[1] unsignedIntValue]).CGColor];
@@ -1058,7 +1113,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 			CGContextSetBlendMode(context, kCGBlendModeNormal);
 			CGRect inner = CGRectInset(layer.bounds, layer.spill, layer.spill);
 			// videos and GIFs show their poster
-			if (other[@"media"] && other[@"image"]) [[UIImage imageWithData:other[@"image"]] drawInRect:inner];
+			if (other[@"media"] && other[@"image"]) [[self imageFor:other[@"image"]] drawInRect:inner];
 			else [self drawElement:other in:inner];
 			CGContextEndTransparencyLayer(context);
 			CGContextRestoreGState(context);
@@ -1083,13 +1138,15 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	BOOL inner = [element[@"strokeInner"] boolValue];
 	UIColor *edge = [self color:@"strokeColor" of:element fallback:0xffffff];
 	if (stroke > 0 && !inner) [self drawBody:element in:bounds color:edge width:stroke];
-	CGContextBeginTransparencyLayer(context, NULL);
+	// only an inner stroke has to be composited apart
+	BOOL apart = stroke > 0 && inner;
+	if (apart) CGContextBeginTransparencyLayer(context, NULL);
 	[self drawFill:element in:bounds];
 	if (stroke > 0 && inner) {
 		CGContextSetBlendMode(context, kCGBlendModeSourceAtop);
 		[self drawBody:element in:bounds color:edge width:stroke];
 	}
-	CGContextEndTransparencyLayer(context);
+	if (apart) CGContextEndTransparencyLayer(context);
 	CGFloat border = [self value:@"borderWidth" of:element];
 	if (border > 0) {
 		CGFloat by = [element[@"borderInner"] boolValue] ? border / 2 : -border / 2;

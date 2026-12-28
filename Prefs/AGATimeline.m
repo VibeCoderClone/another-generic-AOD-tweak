@@ -45,6 +45,7 @@
 	UILabel *_clock;
 	UIView *_rows, *_head, *_dot;
 	NSMutableArray<AGAClip *> *_clips;
+	NSArray *_look;
 	CGFloat _scroll;
 	double _from, _start, _length;
 	NSInteger _edge;
@@ -100,6 +101,16 @@
 }
 
 - (void)reload {
+	// this runs after every tap and save, and building the clips is expensive
+	NSMutableArray *look = [NSMutableArray arrayWithObject:[NSValue valueWithNonretainedObject:_canvas.selected]];
+	for (NSDictionary *element in _canvas.elements) {
+		[look addObject:@[[NSValue valueWithNonretainedObject:element], element[@"type"] ?: @"", element[@"name"] ?: @"", element[@"text"] ?: @"", element[@"keys"] ?: @{}, element[@"start"] ?: @0]];
+	}
+	if ([look isEqual:_look]) {
+		[self update];
+		return;
+	}
+	_look = look;
 	for (AGAClip *clip in _clips) [clip removeFromSuperview];
 	[_clips removeAllObjects];
 	NSDictionary *colors = @{@"text": @0x5b4bd6, @"time": @0x5b4bd6, @"date": @0x5b4bd6, @"shape": @0xa94a16, @"picture": @0x1f7260, @"audio": @0x2f5fb0, @"pen": @0x8a2f6b};
