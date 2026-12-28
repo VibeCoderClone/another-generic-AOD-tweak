@@ -259,7 +259,11 @@
 	_shrink.frame = CGRectMake(size.width / 2 - 80, size.height - safe.bottom - 48, 160, 44);
 	_add.frame = CGRectMake(20, size.height - MAX(safe.bottom, 20) - 56, 56, 56);
 	CGFloat width = MIN(size.width, 500), tall = width / 390 * 380;
-	_panel.frame = CGRectMake((size.width - width) / 2, size.height - tall - _keyboard, width, tall);
+	// the background still reaches the bottom edge, only the controls move above the home indicator
+	CGFloat inset = _keyboard > 0 ? 0 : safe.bottom;
+	// bounds and center, because a frame can't be set while the opening animation transforms the panel
+	_panel.bounds = CGRectMake(0, 0, width, tall + inset);
+	_panel.center = CGPointMake(size.width / 2, size.height - _keyboard - (tall + inset) / 2);
 	[self applyZoom];
 }
 

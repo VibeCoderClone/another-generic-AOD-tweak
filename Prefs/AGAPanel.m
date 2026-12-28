@@ -41,6 +41,7 @@
 		_canvas.showsCursor = NO;
 		_canvas.tool = @"move";
 	}
+	BOOL opening = self.hidden;
 	_name = page;
 	[_page removeFromSuperview];
 	_page = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 380)];
@@ -53,6 +54,12 @@
 	SEL builder = NSSelectorFromString(builders[page] ?: @"buildSelect");
 	((void (*)(id, SEL))[self methodForSelector:builder])(self, builder);
 	[self setNeedsLayout];
+	// only when it was closed, changing pages stays instant
+	if (!opening) return;
+	// further than the panel is tall, it may not have been laid out yet
+	self.transform = CGAffineTransformMakeTranslation(0, 600);
+	[UIView animateWithDuration:0.35 delay:0 options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionAllowUserInteraction
+		animations:^{ self.transform = CGAffineTransformIdentity; } completion:nil];
 }
 
 - (void)dismiss {
@@ -199,7 +206,7 @@
 
 - (void)addText {
 	[_canvas add:@"text" frame:[self middleFrame:CGSizeMake(160, 40.8)] extra:@{@"text": @"Title"}];
-	[self show:@"text"];
+	[self show:@"select"];
 }
 
 - (void)addShape:(NSString *)shape {
