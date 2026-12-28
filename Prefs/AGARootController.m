@@ -492,14 +492,6 @@ static UIImage *AGARowIcon(NSString *name) {
 	}
 }
 - (void)showWhatsNew {
-	AGAPage *page = [AGAPage new];
-	page.title = @"What’s new";
-	UITextView *text = [UITextView new];
-	text.editable = NO;
-	text.font = [UIFont systemFontOfSize:16];
-	text.textContainerInset = UIEdgeInsetsMake(16, 12, 16, 12);
-	text.text = @"XD";
-	page.view = text;
-	[self.navigationController pushViewController:page animated:YES];
+	[UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://www.youtube.com/watch?v=dQw4w9WgXcQ"] options:@{} completionHandler:nil];
 }
 @end

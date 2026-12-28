@@ -19,7 +19,7 @@
 
 // Footer credits on the main page
 #define AGA_DEVELOPER @"Maberu Studio"
-#define AGA_DESIGNER @"[DESIGNER]"
+#define AGA_DESIGNER @"mwa"
 #define AGA_TITLE @"tada"
 #define AGA_LOG_PATH @"/var/mobile/Documents/agaodt_presist.log"
 
