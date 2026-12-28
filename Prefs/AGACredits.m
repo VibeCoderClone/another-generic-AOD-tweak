@@ -25,6 +25,13 @@ static NSArray<NSArray<NSString *> *> *AGALibraries(void) {
 	text.font = [UIFont systemFontOfSize:15];
 	text.textContainerInset = UIEdgeInsetsMake(16, 12, 16, 12);
 	text.text = self.body;
+	// the confession goes in small print
+	NSRange tiny = [self.body rangeOfString:@"(that i -steal- from)"];
+	if (tiny.location != NSNotFound) {
+		NSMutableAttributedString *styled = [text.attributedText mutableCopy];
+		[styled addAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:10], NSForegroundColorAttributeName: UIColor.secondaryLabelColor} range:tiny];
+		text.attributedText = styled;
+	}
 	[self.view addSubview:text];
 }
 @end
@@ -88,6 +95,8 @@ static NSString *AGALicenseText(NSString *file) {
 		page.body = @"Big thank you to :\n"
 			@"Lucide - for the amazing icon.\n"
 			@"LuaJIT - for blazingly fast lua execution\n"
+			@"Alight Motion, LastLook and AlwaysLit - for the amazing design. (that i -steal- from)\n"
+			@"Claude - for helping out with the design and code.\n"
 			@"And YOU - thank you for using this dogshit tweak :)";
 	}
 	[self.navigationController pushViewController:page animated:YES];
