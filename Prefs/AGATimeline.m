@@ -126,7 +126,9 @@
 			clip.layer.borderWidth = 2;
 			clip.layer.borderColor = AGAInk().CGColor;
 		}
-		UIImageView *icon = [[UIImageView alloc] initWithImage:AGADesignIcon(icons[type] ?: @"tab-object", 16, UIColor.whiteColor, 2)];
+		// hand drawings and vector paths are both "pen"
+		NSString *symbol = [type isEqual:@"pen"] && ![element[@"vector"] boolValue] ? @"hand-pen" : icons[type] ?: @"tab-object";
+		UIImageView *icon = [[UIImageView alloc] initWithImage:AGADesignIcon(symbol, 16, UIColor.whiteColor, 2)];
 		icon.frame = CGRectMake(10, 10, 16, 16);
 		[clip addSubview:icon];
 		NSString *name = element[@"name"] ?: element[@"text"] ?: @{@"picture": @"Photo"}[type] ?: type.capitalizedString;

@@ -244,7 +244,7 @@
 		[self tile:CGRectMake(16, 234, 358, 130) title:@"Import from absolute path" icon:@"folder" tap:^{ ask(@"audio-path"); }];
 	} else if ([_tab isEqual:@"object"]) {
 		[self tile:CGRectMake(16, 72, 173, 180) title:@"Vector pen" icon:@"vector-pen" tap:^{ [weakSelf show:@"pen"]; }];
-		[self tile:CGRectMake(201, 72, 173, 180) title:@"Hand pen" icon:@"hand-pen" tap:^{ [weakSelf show:@"hand"]; }];
+		[self tile:CGRectMake(201, 72, 173, 180) title:@"Hand pen" icon:@"hand-pen" tap:^{}]; // does nothing for now
 		[self tile:CGRectMake(16, 264, 358, 84) title:@"Null" icon:@"null" tap:^{
 			[weakSelf.canvas add:@"null" frame:[weakSelf middleFrame:CGSizeMake(40, 40)] extra:nil];
 			[weakSelf show:@"select"];
@@ -507,8 +507,8 @@
 		else if ([me->_tool isEqual:@"nodes"]) [canvas moveNearestAnchor:scaled];
 		else canvas.cursor = CGPointMake(canvas.cursor.x + scaled.x, canvas.cursor.y + scaled.y);
 	};
-	AGAButton(_page, CGRectMake(92, 336, 120, 40), @"Finish path", nil, ^(UIButton *sender) { [canvas finishPath]; });
-	AGAButton(_page, CGRectMake(268, 336, 100, 40), @"Done", nil, ^(UIButton *sender) {
+	// the panel covers the timeline, so this is the only way off this page
+	AGAButton(_page, CGRectMake(334, 338, 44, 40), nil, @"close", ^(UIButton *sender) {
 		[canvas finishPath];
 		[weakSelf dismiss];
 	});
