@@ -73,7 +73,8 @@
 	if ([@[@"text", @"time", @"date"] containsObject:type ?: @""]) [self show:@"text"];
 	else if ([type isEqual:@"null"]) [self show:@"script"];
 	else if ([element[@"vector"] boolValue]) [self show:@"pen"];
-	else if ([type isEqual:@"shape"]) [self show:@"edges"];
+	// shapes have no special page for now, the button does nothing
+	else if ([type isEqual:@"shape"]) return;
 	else if (element) [AGAInspector presentFrom:_host canvas:_canvas];
 }
 
@@ -360,15 +361,15 @@
 		AGASet(@"editorPixels", @(!pixels));
 		[weakSelf rebuild];
 	}];
-	[self tile:CGRectMake(16, 140, 173, 88) title:@"Edges" icon:nil tap:^{ [weakSelf show:@"edges"]; }];
-	[self tile:CGRectMake(201, 140, 173, 88) title:@"Background" icon:nil tap:^{
+	[self tile:CGRectMake(16, 140, 173, 88) title:@"Edges" icon:@"outline" tap:^{ [weakSelf show:@"edges"]; }];
+	[self tile:CGRectMake(201, 140, 173, 88) title:@"Background" icon:@"padding" tap:^{
 		[weakSelf put:@"bg" object:@YES];
 		__typeof__(self) me = weakSelf;
 		me->_group = @"padding";
 		[me show:@"background"];
 	}];
-	[self tile:CGRectMake(16, 240, 173, 88) title:@"Text overflow" icon:nil tap:^{ [weakSelf show:@"overflow"]; }];
-	[self tile:CGRectMake(201, 240, 173, 88) title:@"Effect" icon:nil tap:^{ [weakSelf show:@"effect"]; }];
+	[self tile:CGRectMake(16, 240, 173, 88) title:@"Text overflow" icon:@"overflow" tap:^{ [weakSelf show:@"overflow"]; }];
+	[self tile:CGRectMake(201, 240, 173, 88) title:@"Effect" icon:@"effects" tap:^{ [weakSelf show:@"effect"]; }];
 	AGAButton(_page, CGRectMake(150, 336, 90, 36), @"\u2190 back", nil, ^(UIButton *sender) { [weakSelf show:@"select"]; });
 }
 
