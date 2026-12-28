@@ -266,7 +266,6 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		_overlay.userInteractionEnabled = NO;
 		_overlay.backgroundColor = UIColor.clearColor;
 		_overlay.contentMode = UIViewContentModeRedraw;
-		_overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 		[self addSubview:_overlay];
 		_tool = @"move";
 		_shape = @"rect";
@@ -668,8 +667,34 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 // keeps one view per element, in the same order as the elements
+- (void)setHandleScale:(CGFloat)handleScale {
+	_handleScale = handleScale;
+	[self setNeedsLayout];
+}
+
+// the overlay is bigger than the canvas, so the selection box isn't cut at the edges
+- (void)layoutOverlay {
+	CGFloat k = MAX(1, _handleScale), margin = 150 * k;
+	// zoomed out it needs fewer pixels, which keeps the bigger layer cheap
+	_overlay.contentScaleFactor = UIScreen.mainScreen.scale / k;
+	// a negative bounds origin keeps drawing in canvas points
+	_overlay.bounds = CGRectInset(self.bounds, -margin, -margin);
+	_overlay.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+	[_overlay setNeedsDisplay];
+}
+
+// lets the resize handle be grabbed when it sits outside the canvas
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+	if ([super pointInside:point withEvent:event]) return YES;
+	if (!_selected || AGAIsLabel(_selected) || [_selected[@"type"] isEqual:@"audio"] || [self flag:@"locked" of:_selected]) return NO;
+	CGRect frame = [self frameOf:_selected];
+	CGPoint end = [self corner:CGPointMake(CGRectGetMaxX(frame), CGRectGetMaxY(frame)) of:_selected];
+	return hypot(point.x - end.x, point.y - end.y) < 30 * MAX(1, _handleScale);
+}
+
 - (void)layoutSubviews {
 	[super layoutSubviews];
+	[self layoutOverlay];
 	NSHashTable *live = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
 	NSUInteger index = 0;
 	for (NSMutableDictionary *element in _elements) {
