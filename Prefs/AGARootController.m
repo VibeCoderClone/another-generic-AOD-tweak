@@ -4,6 +4,7 @@
 #import "AGAShared.h"
 #import "AGALua.h"
 #import "AGAThemeList.h"
+#import "AGACredits.h"
 
 #pragma mark - Banner
 
@@ -470,8 +471,13 @@ static UIImage *AGARowIcon(NSString *name) {
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
 	[table deselectRowAtIndexPath:path animated:YES];
-	if (path.section) {
-		[self showText:path.row];
+	if (path.section && path.row == 1) {
+		AGACreditsController *credits = [AGACreditsController new];
+		credits.rootController = self.rootController;
+		credits.parentController = self;
+		[self pushController:credits];
+	} else if (path.section) {
+		[self showWhatsNew];
 	} else if (path.row == 0) {
 		AGAThemeList *themes = [AGAThemeList new];
 		themes.rootController = self.rootController;
@@ -485,9 +491,9 @@ static UIImage *AGARowIcon(NSString *name) {
 		[self pushController:settings];
 	}
 }
-- (void)showText:(NSInteger)row {
+- (void)showWhatsNew {
 	AGAPage *page = [AGAPage new];
-	page.title = row == 0 ? @"What’s new" : @"Credits";
+	page.title = @"What’s new";
 	UITextView *text = [UITextView new];
 	text.editable = NO;
 	text.font = [UIFont systemFontOfSize:16];
