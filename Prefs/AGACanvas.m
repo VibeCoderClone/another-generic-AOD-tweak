@@ -467,6 +467,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[later removeObjectForKey:@"uid"];
 	later[@"start"] = @(_time);
 	if (duration > 0) later[@"duration"] = @(start + duration - _time);
+	// both halves stay on one timeline row
+	if (!_selected[@"track"]) _selected[@"track"] = later[@"track"] = NSUUID.UUID.UUIDString;
 	_selected[@"duration"] = @(_time - start);
 	[_elements insertObject:later atIndex:[_elements indexOfObjectIdenticalTo:_selected] + 1];
 	[self save];
@@ -1440,6 +1442,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+	[NSNotificationCenter.defaultCenter postNotificationName:@"AGAStopMomentum" object:nil];
 	// editing works on the real values, or a preview would end up saved
 	[self clearAnimations];
 	[self layoutIfNeeded];
@@ -1818,6 +1821,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[copy removeObjectForKey:@"locked"];
 	// the copy stays masked by the same layer, but masks nothing itself
 	[copy removeObjectForKey:@"uid"];
+	// a copy gets its own timeline row
+	[copy removeObjectForKey:@"track"];
 	NSUInteger above = copy[@"group"] ? [_elements indexOfObjectIdenticalTo:_selected] + 1 : _elements.count;
 	[_elements insertObject:copy atIndex:above];
 	_selected = copy;

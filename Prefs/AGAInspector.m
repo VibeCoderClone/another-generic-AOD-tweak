@@ -85,6 +85,11 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		}
 		[groups addObject:@[@"Tap one to edit it", layers]];
 		[groups addObject:@[@"Canvas", @[AGAAction(@"Reset clock and date", @"reset")]]];
+	} else if (AGAIsPlainNull(element)) {
+		self.title = AGAName(element);
+		[groups addObject:@[@"Size", @[AGANumber(@"Width", @"w", 10, 2000, 1), AGANumber(@"Height", @"h", 10, 2000, 1)]]];
+		[groups addObject:@[@"Layer", @[AGAAction(@"Bring forward", @"up"), AGAAction(@"Send backward", @"down"), AGAAction(@"Duplicate", @"copy"), AGAAction(@"Delete", @"delete")]]];
+		[groups addObject:@[@"", @[AGAAction(@"Show all layers", @"layers")]]];
 	} else {
 		self.title = AGAName(element);
 		[groups addObject:@[@"Position", @[AGANumber(@"X", @"x", -1000, 2000, 1), AGANumber(@"Y", @"y", -1000, 2000, 1)]]];

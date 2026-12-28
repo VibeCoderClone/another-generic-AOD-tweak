@@ -46,6 +46,9 @@
 	UIView *_rows, *_head, *_dot;
 	NSMutableArray<AGAClip *> *_clips;
 	NSArray *_look;
+	AGAMomentum *_momentum;
+	BOOL _sideways;
+	NSUInteger _count;
 	CGFloat _scroll;
 	double _from, _start, _length;
 	NSInteger _edge;
@@ -85,6 +88,7 @@
 }
 
 - (void)toggle {
+	[_momentum stop];
 	if (_canvas.playing) [_canvas pause];
 	else [_canvas play];
 	[self update];
@@ -104,7 +108,7 @@
 	// this runs after every tap and save, and building the clips is expensive
 	NSMutableArray *look = [NSMutableArray arrayWithObject:[NSValue valueWithNonretainedObject:_canvas.selected]];
 	for (NSDictionary *element in _canvas.elements) {
-		[look addObject:@[[NSValue valueWithNonretainedObject:element], element[@"type"] ?: @"", element[@"name"] ?: @"", element[@"text"] ?: @"", element[@"keys"] ?: @{}, element[@"start"] ?: @0]];
+		[look addObject:@[[NSValue valueWithNonretainedObject:element], element[@"type"] ?: @"", element[@"name"] ?: @"", element[@"text"] ?: @"", element[@"keys"] ?: @{}, element[@"start"] ?: @0, element[@"track"] ?: @""]];
 	}
 	if ([look isEqual:_look]) {
 		[self update];
@@ -170,18 +174,32 @@
 - (void)update {
 	int seconds = (int)_canvas.time;
 	_clock.text = [NSString stringWithFormat:@"%02d:%02d", seconds / 60, seconds % 60];
-	UIImage *icon = _canvas.playing ? [UIImage systemImageNamed:@"pause.fill"] : [AGADesignIcon(@"play", 20, UIColor.blackColor, 0) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-	[_play setImage:icon forState:UIControlStateNormal];
+	// drawn once, this runs on every frame of a scroll
+	static UIImage *play, *pause;
+	if (!play) {
+		play = [AGADesignIcon(@"play", 20, UIColor.blackColor, 0) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+		pause = [UIImage systemImageNamed:@"pause.fill"];
+	}
+	[_play setImage:_canvas.playing ? pause : play forState:UIControlStateNormal];
 	CGFloat width = self.bounds.size.width, origin = width / 2 - _canvas.time * AGA_SECOND;
 	_rows.frame = CGRectMake(0, 92, width, MAX(0, self.bounds.size.height - 92));
 	_rows.clipsToBounds = YES;
-	[_clips enumerateObjectsUsingBlock:^(AGAClip *clip, NSUInteger i, BOOL *stop) {
+	// the two halves of a split share a track, and so a row
+	NSMutableArray *tracks = [NSMutableArray array];
+	for (AGAClip *clip in _clips) {
+		id track = clip.element[@"track"] ?: [NSValue valueWithNonretainedObject:clip.element];
+		NSUInteger row = [tracks indexOfObject:track];
+		if (row == NSNotFound) {
+			row = tracks.count;
+			[tracks addObject:track];
+		}
 		double start = [clip.element[@"start"] doubleValue], duration = [clip.element[@"duration"] doubleValue];
 		CGFloat x = origin + start * AGA_SECOND;
 		// no duration runs off the edge of the screen
 		CGFloat length = duration > 0 ? duration * AGA_SECOND : MAX(220, width + 40 - x);
-		clip.frame = CGRectMake(x, 6 + i * 44.0 - self->_scroll, length, 36);
-	}];
+		clip.frame = CGRectMake(x, 6 + row * 44.0 - _scroll, length, 36);
+	}
+	_count = tracks.count;
 	[self setNeedsDisplay];
 }
 
@@ -192,13 +210,41 @@
 	for (CGFloat x = origin > 0 ? origin : fmod(origin, 13); x < self.bounds.size.width; x += 13) UIRectFillUsingBlendMode(CGRectMake(x, 72, 1, 10), kCGBlendModeNormal);
 }
 
+- (BOOL)scrollBy:(CGPoint)move {
+	CGFloat scroll = _scroll;
+	double time = _canvas.time;
+	_scroll = MIN(MAX(0, _count * 44.0 - _rows.bounds.size.height + 90), MAX(0, _scroll - move.y));
+	// setting the time redraws everything, so only when it changes
+	if (move.x) _canvas.time = time - move.x / AGA_SECOND;
+	else [self update];
+	return _scroll != scroll || _canvas.time != time;
+}
+
 - (void)scrubbed:(UIPanGestureRecognizer *)pan {
-	CGPoint move = [pan translationInView:self];
+	CGPoint move = [pan translationInView:self], velocity = [pan velocityInView:self];
 	[pan setTranslation:CGPointZero inView:self];
-	[_canvas pause];
-	_scroll = MIN(MAX(0, _clips.count * 44.0 - _rows.bounds.size.height + 90), MAX(0, _scroll - move.y));
-	_canvas.time = _canvas.time - move.x / AGA_SECOND;
-	[self update];
+	// one direction per swipe, so scrolling the rows doesn't drift through time
+	if (pan.state == UIGestureRecognizerStateBegan) {
+		[_momentum stop];
+		_sideways = fabs(velocity.x) >= fabs(velocity.y);
+		[_canvas pause];
+	}
+	[self scrollBy:_sideways ? CGPointMake(move.x, 0) : CGPointMake(0, move.y)];
+	if (pan.state != UIGestureRecognizerStateEnded) return;
+	if (!_momentum) _momentum = [AGAMomentum new];
+	__weak __typeof__(self) weakSelf = self;
+	[_momentum start:_sideways ? CGPointMake(velocity.x, 0) : CGPointMake(0, velocity.y)
+		step:^BOOL(CGPoint step) { return [weakSelf scrollBy:step]; } done:nil];
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+	[super touchesBegan:touches withEvent:event];
+	[_momentum stop];
+}
+
+- (void)willMoveToWindow:(UIWindow *)window {
+	[super willMoveToWindow:window];
+	if (!window) [_momentum stop];
 }
 
 - (void)tapped:(UITapGestureRecognizer *)tap {

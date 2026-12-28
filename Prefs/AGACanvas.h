@@ -19,6 +19,11 @@ static inline BOOL AGALocksAspect(NSDictionary *element) {
 	return [element[@"shape"] isEqual:@"square"] || [element[@"shape"] isEqual:@"circle"];
 }
 
+// a null holds a size and nothing else. the Script object is built on a null but keeps its script
+static inline BOOL AGAIsPlainNull(NSDictionary *element) {
+	return [element[@"type"] isEqual:@"null"] && !element[@"script"] && ![element[@"name"] isEqual:@"Script"];
+}
+
 @interface AGACanvas : UIView
 @property (nonatomic, strong) NSMutableDictionary *theme;
 @property (nonatomic, copy) NSString *name;

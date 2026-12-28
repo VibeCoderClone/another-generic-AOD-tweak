@@ -50,10 +50,55 @@ UIButton *AGAButton(UIView *parent, CGRect frame, NSString *title, NSString *ico
 	return button;
 }
 
+#pragma mark - Momentum
+
+@implementation AGAMomentum {
+	CADisplayLink *_link;
+	CGPoint _velocity;
+	CFTimeInterval _last;
+	BOOL (^_step)(CGPoint move);
+	void (^_done)(void);
+}
+- (instancetype)init {
+	// touching the canvas stops whatever is still coasting
+	if ((self = [super init])) [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stop) name:@"AGAStopMomentum" object:nil];
+	return self;
+}
+- (void)start:(CGPoint)velocity step:(BOOL (^)(CGPoint move))step done:(void (^)(void))done {
+	[self stop];
+	_velocity = velocity;
+	_step = [step copy];
+	_done = [done copy];
+	_last = CACurrentMediaTime();
+	_link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+	[_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+	// a slow release doesn't coast
+	if (hypot(velocity.x, velocity.y) < 60) [self stop];
+}
+- (void)tick:(CADisplayLink *)link {
+	double passed = MAX(0, link.timestamp - _last);
+	_last = link.timestamp;
+	BOOL moved = !_step || _step(CGPointMake(_velocity.x * passed, _velocity.y * passed));
+	double slow = pow(UIScrollViewDecelerationRateNormal, passed * 1000);
+	_velocity = CGPointMake(_velocity.x * slow, _velocity.y * slow);
+	if (!moved || hypot(_velocity.x, _velocity.y) < 10) [self stop];
+}
+- (void)stop {
+	if (!_link) return;
+	[_link invalidate];
+	_link = nil;
+	void (^done)(void) = _done;
+	_step = nil;
+	_done = nil;
+	if (done) done();
+}
+@end
+
 #pragma mark - Ruler
 
 @implementation AGARuler {
 	double _raw;
+	AGAMomentum *_momentum;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
 	if ((self = [super initWithFrame:frame])) {
@@ -71,9 +116,8 @@ UIButton *AGAButton(UIView *parent, CGRect frame, NSString *title, NSString *ico
 - (double)clamped:(double)value {
 	return _max > _min ? MIN(_max, MAX(_min, value)) : value;
 }
-- (void)dragged:(UIPanGestureRecognizer *)pan {
-	CGPoint move = [pan translationInView:self];
-	[pan setTranslation:CGPointZero inView:self];
+- (BOOL)moveBy:(CGPoint)move {
+	double before = _raw;
 	_raw = [self clamped:_raw - (_vertical ? move.y : move.x) / 5 * _step];
 	double value = round(_raw / _step) * _step;
 	if (value != _value) {
@@ -81,7 +125,30 @@ UIButton *AGAButton(UIView *parent, CGRect frame, NSString *title, NSString *ico
 		[self setNeedsDisplay];
 		if (self.changed) self.changed(value);
 	}
-	if (pan.state == UIGestureRecognizerStateEnded && self.ended) self.ended();
+	return _raw != before;
+}
+- (void)dragged:(UIPanGestureRecognizer *)pan {
+	CGPoint move = [pan translationInView:self];
+	[pan setTranslation:CGPointZero inView:self];
+	[self moveBy:move];
+	if (pan.state == UIGestureRecognizerStateCancelled && self.ended) self.ended();
+	if (pan.state != UIGestureRecognizerStateEnded) return;
+	if (!_momentum) _momentum = [AGAMomentum new];
+	CGPoint velocity = [pan velocityInView:self];
+	__weak __typeof__(self) weakSelf = self;
+	void (^ended)(void) = self.ended;
+	// along the ruler only, so a sideways flick can't keep it running
+	[_momentum start:_vertical ? CGPointMake(0, velocity.y) : CGPointMake(velocity.x, 0)
+		step:^BOOL(CGPoint step) { return [weakSelf moveBy:step]; }
+		done:^{ if (ended) ended(); }];
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+	[super touchesBegan:touches withEvent:event];
+	[_momentum stop];
+}
+- (void)willMoveToWindow:(UIWindow *)window {
+	[super willMoveToWindow:window];
+	if (!window) [_momentum stop];
 }
 - (void)drawRect:(CGRect)rect {
 	CGSize size = self.bounds.size;

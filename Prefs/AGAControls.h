@@ -12,6 +12,13 @@ UIFont *AGAFont(CGFloat size);
 UILabel *AGAText(UIView *parent, CGRect frame, NSString *text, CGFloat size, UIColor *color);
 UIButton *AGAButton(UIView *parent, CGRect frame, NSString *title, NSString *icon, void (^tap)(UIButton *button));
 
+// carries on after a flick and slows down like a UIScrollView
+@interface AGAMomentum : NSObject
+// step gets the distance for one frame and returns NO at an end. done runs once, however it stops
+- (void)start:(CGPoint)velocity step:(BOOL (^)(CGPoint move))step done:(void (^)(void))done;
+- (void)stop;
+@end
+
 // a ruler that is dragged sideways. No limit unless min and max differ
 @interface AGARuler : UIView
 @property (nonatomic) double value, min, max, step;

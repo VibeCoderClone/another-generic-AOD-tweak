@@ -269,6 +269,12 @@
 - (void)buildSelect {
 	__weak __typeof__(self) weakSelf = self;
 	AGACanvas *canvas = _canvas;
+	if (AGAIsPlainNull(canvas.selected)) {
+		AGAText(_page, CGRectMake(16, 24, 358, 28), @"Null", 20, UIColor.whiteColor);
+		[self ruler:CGRectMake(16, 80, 358, 90) key:@"w" format:@"Width %.0f px" min:10 max:2000 step:1];
+		[self ruler:CGRectMake(16, 220, 358, 90) key:@"h" format:@"Height %.0f px" min:10 max:2000 step:1];
+		return;
+	}
 	[self round:CGRectMake(16, 16, 44, 44) icon:@"speed" on:NO tap:^{ [weakSelf show:@"speed"]; }];
 	NSArray *trims = @[@"split-left", @"split", @"split-right"];
 	for (NSUInteger i = 0; i < 3; i++) {
