@@ -12,6 +12,9 @@
 
 #pragma mark - Editor
 
+// the widest the bottom panel gets
+static const CGFloat AGAPanelWide = 500;
+
 @interface AGAThemeController () <PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIGestureRecognizerDelegate>
 @end
 
@@ -70,6 +73,12 @@
 		[_canvas addGestureRecognizer:gesture];
 	}
 	[_stage addSubview:_canvas];
+	_canvas.reachesOutside = YES;
+	// a tap outside the panel closes it
+	UITapGestureRecognizer *outside = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tappedOutside)];
+	outside.cancelsTouchesInView = NO;
+	outside.delegate = self;
+	[self.view addGestureRecognizer:outside];
 
 	_back = [UIButton buttonWithType:UIButtonTypeCustom];
 	_back.tintColor = AGAInk();
@@ -119,6 +128,80 @@
 	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];
 }
 
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
+	if (gesture.view != self.view) return YES;
+	if (_panel.hidden || [touch.view isDescendantOfView:_panel]) return NO;
+	// buttons and clips do their own thing
+	for (UIView *view = touch.view; view && view != self.view; view = view.superview) {
+		if ([view isKindOfClass:UIControl.class] || [NSStringFromClass(view.class) isEqualToString:@"AGAClip"]) return NO;
+	}
+	// in the preview only an empty spot counts, and not while drawing
+	if ([touch.view isDescendantOfView:_stage]) {
+		return !_canvas.selected && [_canvas.tool isEqualToString:@"move"] && ![_canvas elementAt:[touch locationInView:_canvas]];
+	}
+	return YES;
+}
+
+- (void)tappedOutside {
+	[_canvas finishPath];
+	_canvas.selected = nil;
+	_shown = nil;
+	[_panel dismiss];
+	[_canvas setNeedsDisplay];
+	[_timeline reload];
+}
+
+- (void)setSetting:(NSString *)key value:(id)value {
+	_canvas.theme[key] = value;
+	if (!value) [_canvas.theme removeObjectForKey:key];
+	[_canvas save];
+	// clamps the playhead to a shorter timeline
+	_canvas.time = _canvas.time;
+	_timeline.settings.menu = [self settingsMenu];
+	[self fit];
+	[self.view setNeedsLayout];
+}
+
+- (UIMenu *)viewMenu {
+	__weak __typeof__(self) weakSelf = self;
+	NSArray *current = _canvas.theme[@"canvas"];
+	NSMutableArray *items = [NSMutableArray array];
+	for (NSArray *view in @[@[@"iPhone (vertical)", @390, @844], @[@"iPhone (horizontal)", @844, @390],
+			@[@"iPad (vertical)", @820, @1180], @[@"iPad (horizontal)", @1180, @820]]) {
+		NSArray *size = @[view[1], view[2]];
+		UIAction *item = [UIAction actionWithTitle:view[0] image:nil identifier:nil handler:^(UIAction *ignored) { [weakSelf setSetting:@"canvas" value:size]; }];
+		item.state = [current isEqual:size] ? UIMenuElementStateOn : UIMenuElementStateOff;
+		[items addObject:item];
+	}
+	return [UIMenu menuWithTitle:@"View" children:items];
+}
+
+- (UIMenu *)lengthMenu {
+	__weak __typeof__(self) weakSelf = self;
+	double current = [_canvas.theme[@"length"] doubleValue];
+	NSMutableArray *items = [NSMutableArray array];
+	for (NSNumber *seconds in @[@0, @5, @10, @15, @30, @60]) {
+		NSString *title = seconds.intValue ? [NSString stringWithFormat:@"%@ s", seconds] : @"Auto (follow tracks)";
+		UIAction *item = [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *ignored) {
+			[weakSelf setSetting:@"length" value:seconds.intValue ? seconds : nil];
+		}];
+		item.state = current == seconds.doubleValue ? UIMenuElementStateOn : UIMenuElementStateOff;
+		[items addObject:item];
+	}
+	[items addObject:[UIAction actionWithTitle:@"Custom…" image:nil identifier:nil handler:^(UIAction *ignored) {
+		UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Timeline length (seconds)" message:nil preferredStyle:UIAlertControllerStyleAlert];
+		[alert addTextFieldWithConfigurationHandler:^(UITextField *field) { field.keyboardType = UIKeyboardTypeDecimalPad; }];
+		__weak UIAlertController *weakAlert = alert;
+		[alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+		[alert addAction:[UIAlertAction actionWithTitle:@"Set" style:UIAlertActionStyleDefault handler:^(UIAlertAction *set) {
+			double value = [[weakAlert.textFields.firstObject.text stringByReplacingOccurrencesOfString:@"," withString:@"."] doubleValue];
+			if (value > 0) [weakSelf setSetting:@"length" value:@(MIN(value, 3600))];
+		}]];
+		[weakSelf presentViewController:alert animated:YES completion:nil];
+	}]];
+	return [UIMenu menuWithTitle:@"Timeline length" children:items];
+}
+
 - (UIMenu *)settingsMenu {
 	__weak __typeof__(self) weakSelf = self;
 	__weak AGACanvas *canvas = _canvas;
@@ -126,7 +209,8 @@
 		return [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *ignored) { run(); }];
 	};
 	return [UIMenu menuWithChildren:@[
-		action(@"Layers", ^{ [AGALayers presentFrom:weakSelf canvas:canvas picked:^{ [weakSelf select:canvas.selected]; }]; }),
+		[self viewMenu],
+		[self lengthMenu],
 		action(@"Properties", ^{ [AGAInspector presentFrom:weakSelf canvas:canvas]; }),
 		action(@"Full screen canvas", ^{ [weakSelf toggleFull]; }),
 		action(@"Reset zoom", ^{ [weakSelf fit]; }),
@@ -203,7 +287,7 @@
 
 - (void)applyZoom {
 	CGSize size = _stage.bounds.size;
-	CGSize design = AGACanvasSize(_initial, UIScreen.mainScreen.bounds.size);
+	CGSize design = AGACanvasSize(_canvas.theme, UIScreen.mainScreen.bounds.size);
 	CGFloat scale = _zoom * MIN(size.width / design.width, size.height / design.height);
 	if (scale <= 0) return;
 	CGFloat x = MAX(0, (design.width * scale - size.width) / 2), y = MAX(0, (design.height * scale - size.height) / 2);
@@ -251,14 +335,20 @@
 	_back.frame = CGRectMake(12, safe.top, 44, 44);
 	CGFloat apply = 90;
 	_applyButton.frame = CGRectMake(size.width - 12 - apply, safe.top, apply, 44);
-	CGFloat top = safe.top + 52, height = _full ? size.height - top - safe.bottom - 52 : MAX(220, size.height * 0.26);
+	CGSize design = AGACanvasSize(_canvas.theme, UIScreen.mainScreen.bounds.size);
+	CGFloat panelWidth = MIN(size.width, AGAPanelWide);
+	// vertical frames get more of the screen
+	CGFloat share = design.height > design.width ? 0.44 : 0.28;
+	CGFloat top = safe.top + 52, height = _full ? size.height - top - safe.bottom - 52 : MAX(220, size.height * share);
+	// but the preview stays clear of an open panel
+	if (!_full && !_panel.hidden) height = MIN(height, MAX(180, size.height - top - safe.bottom - panelWidth / 390 * 380));
 	_stage.frame = CGRectMake(0, top, size.width, height);
 	_timeline.frame = CGRectMake(0, top + height, size.width, MAX(0, size.height - top - height));
 	_timeline.hidden = _add.hidden = _full;
 	_shrink.hidden = !_full;
 	_shrink.frame = CGRectMake(size.width / 2 - 80, size.height - safe.bottom - 48, 160, 44);
 	_add.frame = CGRectMake(20, size.height - MAX(safe.bottom, 20) - 56, 56, 56);
-	CGFloat width = MIN(size.width, 500), tall = width / 390 * 380;
+	CGFloat width = panelWidth, tall = width / 390 * 380;
 	// the background still reaches the bottom edge, only the controls move above the home indicator
 	CGFloat inset = _keyboard > 0 ? 0 : safe.bottom;
 	// bounds and center, because a frame can't be set while the opening animation transforms the panel

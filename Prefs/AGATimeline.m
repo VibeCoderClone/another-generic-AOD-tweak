@@ -195,8 +195,8 @@
 		}
 		double start = [clip.element[@"start"] doubleValue], duration = [clip.element[@"duration"] doubleValue];
 		CGFloat x = origin + start * AGA_SECOND;
-		// no duration runs off the edge of the screen
-		CGFloat length = duration > 0 ? duration * AGA_SECOND : MAX(220, width + 40 - x);
+		// no duration runs to the end of the timeline
+		CGFloat length = duration > 0 ? duration * AGA_SECOND : MAX(8, (_canvas.length - start) * AGA_SECOND);
 		clip.frame = CGRectMake(x, 6 + row * 44.0 - _scroll, length, 36);
 	}
 	_count = tracks.count;
@@ -207,7 +207,7 @@
 - (void)drawRect:(CGRect)rect {
 	CGFloat origin = self.bounds.size.width / 2 - _canvas.time * AGA_SECOND;
 	[[AGAInk() colorWithAlphaComponent:0.3] setFill];
-	for (CGFloat x = origin > 0 ? origin : fmod(origin, 13); x < self.bounds.size.width; x += 13) UIRectFillUsingBlendMode(CGRectMake(x, 72, 1, 10), kCGBlendModeNormal);
+	for (CGFloat x = origin > 0 ? origin : fmod(origin, 13); x <= MIN(self.bounds.size.width, origin + _canvas.length * AGA_SECOND); x += 13) UIRectFillUsingBlendMode(CGRectMake(x, 72, 1, 10), kCGBlendModeNormal);
 }
 
 - (BOOL)scrollBy:(CGPoint)move {

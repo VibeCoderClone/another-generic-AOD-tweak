@@ -78,8 +78,13 @@ static inline BOOL AGAIsPlainNull(NSDictionary *element) {
 - (BOOL)flag:(NSString *)key of:(NSDictionary *)element;
 
 #pragma mark Timeline. "start" and "duration" are seconds, no duration means forever
-// the playhead. It has no end
+// the playhead, from 0 to length
 @property (nonatomic) double time;
+// timeline end: theme "length" when set by hand, otherwise follows the tracks
+- (double)length;
+// takes touches outside its own bounds too (the editor's grey area)
+@property (nonatomic) BOOL reachesOutside;
+- (NSMutableDictionary *)elementAt:(CGPoint)point;
 @property (nonatomic, readonly) BOOL playing;
 @property (nonatomic, copy) void (^ticked)(double time);
 // runs after every save and after a tap that may have changed the selection

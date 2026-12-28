@@ -409,8 +409,31 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	return NO;
 }
 
+- (double)length {
+	double manual = [_theme[@"length"] doubleValue], end = 0;
+	if (manual > 0) return manual;
+	for (NSDictionary *element in _elements) {
+		double start = [element[@"start"] doubleValue], duration = [element[@"duration"] doubleValue];
+		if (duration <= 0) {
+			// open ended: a video or sound counts for its own length
+			AGAElementView *view = [_views objectForKey:element];
+			if ([view.media isKindOfClass:AGAVideoView.class]) {
+				double media = CMTimeGetSeconds(((AGAVideoView *)view.media).player.currentItem.duration);
+				double speed = [self value:@"speed" of:element] / 100;
+				if (media > 0 && speed > 0) duration = media / speed;
+			}
+			if (duration <= 0 && start > 0) duration = 5;
+		}
+		if (duration > 0) end = MAX(end, start + duration);
+		for (NSArray *track in [element[@"keys"] allValues]) {
+			for (NSArray *key in track) end = MAX(end, [key[0] doubleValue]);
+		}
+	}
+	return end > 0 ? end : 10;
+}
+
 - (void)setTime:(double)time {
-	_time = MAX(0, time);
+	_time = MIN(MAX(0, time), self.length);
 	if (!_playing) [self syncMedia];
 	[self setNeedsDisplay];
 	if (self.ticked) self.ticked(_time);
@@ -418,6 +441,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 - (void)play {
 	if (_clock) return;
+	if (_time >= self.length - 0.05) self.time = 0;
 	_playing = YES;
 	_last = 0;
 	[self syncMedia];
@@ -449,8 +473,11 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (void)tick:(CADisplayLink *)link {
-	if (_last) self.time = _time + link.timestamp - _last;
+	double next = _last ? _time + link.timestamp - _last : _time;
 	_last = link.timestamp;
+	// stop at the end of the timeline
+	if (next >= self.length) [self pause];
+	self.time = next;
 }
 
 // the display link would keep a discarded canvas alive
@@ -685,7 +712,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 // lets the resize handle be grabbed when it sits outside the canvas
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
-	if ([super pointInside:point withEvent:event]) return YES;
+	if (_reachesOutside || [super pointInside:point withEvent:event]) return YES;
 	if (!_selected || AGAIsLabel(_selected) || [_selected[@"type"] isEqual:@"audio"] || [self flag:@"locked" of:_selected]) return NO;
 	CGRect frame = [self frameOf:_selected];
 	CGPoint end = [self corner:CGPointMake(CGRectGetMaxX(frame), CGRectGetMaxY(frame)) of:_selected];
