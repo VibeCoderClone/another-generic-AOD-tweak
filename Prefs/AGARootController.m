@@ -16,7 +16,7 @@
 }
 - (instancetype)initWithFrame:(CGRect)frame {
 	if ((self = [super initWithFrame:frame])) {
-		self.backgroundColor = AGAColor(0x1f1e45);
+		self.backgroundColor = AGAColor(0x2a2a2a);
 		self.isAccessibilityElement = YES;
 		self.accessibilityLabel = @"Preview banner";
 		_fade = [CAGradientLayer layer];
@@ -108,7 +108,7 @@ static UIImage *AGARowIcon(NSString *name) {
 		slider.maximumValue = max;
 		slider.value = [AGAGet(key, @(fallback)) intValue];
 		slider.accessibilityLabel = title;
-		slider.minimumTrackTintColor = UIColor.systemBlueColor;
+		slider.minimumTrackTintColor = AGAColor(AGA_CLOCK);
 		[slider addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
 		[slider addTarget:self action:@selector(save:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
 		_value.text = [NSString stringWithFormat:_format, (int)slider.value];
@@ -173,18 +173,12 @@ static UIImage *AGARowIcon(NSString *name) {
 	_table.dataSource = self;
 	_table.delegate = self;
 	[self.view addSubview:_table];
-	// brighter than the muted palette the other pages use
-	self.view.tintColor = UIColor.systemBlueColor;
-}
-- (void)viewWillAppear:(BOOL)animated {
-	[super viewWillAppear:animated];
-	self.navigationController.navigationBar.tintColor = UIColor.systemBlueColor;
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
 	return 4;
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-	return [@[@2, @12, @2, @5][section] integerValue];
+	return [@[@3, @12, @2, @5][section] integerValue];
 }
 - (NSString *)headerForSection:(NSInteger)section {
 	return @[@"", @"Performance", @"Experimental", @"Get help"][section];
@@ -213,6 +207,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	toggle.on = [AGAGet(key, @(fallback)) boolValue];
 	toggle.accessibilityLabel = title;
 	toggle.accessibilityIdentifier = key;
+	toggle.onTintColor = AGAColor(0x8e8e93);
 	[toggle addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
 	cell.accessoryView = toggle;
 	return cell;
@@ -258,6 +253,7 @@ static UIImage *AGARowIcon(NSString *name) {
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
 	if (path.section == 0 && path.row == 1) return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"moon") title:@"Return to AOD after" subtitle:@"Idle time on the lock screen" key:@"returnAfter" format:@"%d s" min:5 max:300 fallback:10];
+	if (path.section == 0 && path.row == 2) return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"power") title:@"Turn off AOD after" subtitle:@"Screen off after this long, 0 is never" key:@"turnOffAfter" format:@"%d min" min:0 max:180 fallback:0];
 	if (path.section == 0) return [self switchCell:@"Enabled" icon:AGARowIcon(@"power") subtitle:nil key:@"enabled" fallback:YES];
 	if (path.section == 1) {
 		switch (path.row) {
@@ -283,9 +279,9 @@ static UIImage *AGARowIcon(NSString *name) {
 	if (path.section == 2) {
 		UITableViewCell *test = [[AGACell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 		test.textLabel.text = @"Run Lua quick test";
-		test.textLabel.textColor = UIColor.systemBlueColor;
+		test.textLabel.textColor = UIColor.labelColor;
 		test.imageView.image = AGARowIcon(@"activity");
-		test.imageView.tintColor = UIColor.systemBlueColor;
+		test.imageView.tintColor = UIColor.labelColor;
 		test.accessibilityTraits = UIAccessibilityTraitButton;
 		return test;
 	}
@@ -293,7 +289,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	UITableViewCell *cell = [[AGACell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.textLabel.text = @[@"Dump log", @"Dump sysinfo", @"View verbose log", @"Wipe log"][path.row];
 	cell.imageView.image = AGARowIcon(@[@"share", @"cpu", @"file-text", @"trash-2"][path.row]);
-	cell.textLabel.textColor = path.row == 3 ? UIColor.systemRedColor : UIColor.systemBlueColor;
+	cell.textLabel.textColor = UIColor.labelColor;
 	cell.imageView.tintColor = cell.textLabel.textColor;
 	cell.accessibilityTraits = UIAccessibilityTraitButton;
 	return cell;
@@ -316,13 +312,13 @@ static UIImage *AGARowIcon(NSString *name) {
 	if (path.row == 1) {
 		struct utsname system;
 		uname(&system);
-		NSString *info = [NSString stringWithFormat:@"Device: %s\niOS: %@\nTweak: %@\nEnabled: %@\nLower Hz: %@\nLow Power Mode: %@\nAnti Burn-in: %@\nDim: %@%%\nScreen max: %ld Hz\nLower FPS: %@\nStop Face ID: %@\nHide AssistiveTouch: %@\nPocket detection: %@\nBattery cutoff: %@%%\nQuiet hours: %@ (%02d:%02d to %02d:%02d)\n",
+		NSString *info = [NSString stringWithFormat:@"Device: %s\niOS: %@\nTweak: %@\nEnabled: %@\nLower Hz: %@\nLow Power Mode: %@\nAnti Burn-in: %@\nDim: %@%%\nScreen max: %ld Hz\nLower FPS: %@\nStop Face ID: %@\nHide AssistiveTouch: %@\nPocket detection: %@\nBattery cutoff: %@%%\nQuiet hours: %@ (%02d:%02d to %02d:%02d)\nTurn off AOD after: %@ min\n",
 			system.machine, NSProcessInfo.processInfo.operatingSystemVersionString,
 			[[NSBundle bundleForClass:self.class] objectForInfoDictionaryKey:@"CFBundleShortVersionString"], AGAGet(@"enabled", @YES), AGAGet(@"lowerHz", UIScreen.mainScreen.maximumFramesPerSecond > 60 ? @1 : @60),
 			AGAGet(@"lowPower", @NO), AGAGet(@"antiBurnIn", @NO), AGAGet(@"dim", @20), (long)UIScreen.mainScreen.maximumFramesPerSecond,
 			AGAGet(@"lowerFps", @60), AGAGet(@"disableFaceID", @NO), AGAGet(@"hideAssistiveTouch", @YES),
 			AGAGet(@"pocketDetection", @NO), AGAGet(@"batteryCutoff", @0), AGAGet(@"quietHours", @NO),
-			[AGAGet(@"quietStart", @23) intValue], [AGAGet(@"quietStartMinute", @0) intValue], [AGAGet(@"quietEnd", @7) intValue], [AGAGet(@"quietEndMinute", @0) intValue]];
+			[AGAGet(@"quietStart", @23) intValue], [AGAGet(@"quietStartMinute", @0) intValue], [AGAGet(@"quietEnd", @7) intValue], [AGAGet(@"quietEndMinute", @0) intValue], AGAGet(@"turnOffAfter", @0)];
 		NSString *file = [NSTemporaryDirectory() stringByAppendingPathComponent:@"agaodt_sysinfo.txt"];
 		[info writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
 		[self share:file from:source];
@@ -333,6 +329,7 @@ static UIImage *AGARowIcon(NSString *name) {
 		UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"No log to show" message:@"Turn on Enable Logging, reproduce the problem, then try again." preferredStyle:UIAlertControllerStyleAlert];
 		[alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
 		alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+		alert.view.tintColor = AGAColor(AGA_TEXT);
 		[self presentViewController:alert animated:YES completion:nil];
 	} else if (path.row == 0) {
 		[self share:AGA_LOG_PATH from:source];
@@ -356,12 +353,13 @@ static UIImage *AGARowIcon(NSString *name) {
 	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Lua quick test" message:result ?: @"The test could not run." preferredStyle:UIAlertControllerStyleAlert];
 	[alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
 	alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	alert.view.tintColor = AGAColor(AGA_TEXT);
 	[self presentViewController:alert animated:YES completion:nil];
 }
 - (void)confirmWipeLog {
 	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Wipe log?" message:@"This deletes the verbose log, including the older rotated copy." preferredStyle:UIAlertControllerStyleAlert];
 	[alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-	[alert addAction:[UIAlertAction actionWithTitle:@"Wipe" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+	[alert addAction:[UIAlertAction actionWithTitle:@"Wipe" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
 		// a file that isn't there is already wiped
 		for (NSString *file in @[AGA_LOG_PATH, [AGA_LOG_PATH stringByAppendingString:@".old"]]) {
 			NSError *error = nil;
@@ -369,6 +367,7 @@ static UIImage *AGARowIcon(NSString *name) {
 		}
 	}]];
 	alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	alert.view.tintColor = AGAColor(AGA_TEXT);
 	[self presentViewController:alert animated:YES completion:nil];
 }
 - (void)share:(NSString *)file from:(UIView *)source {
@@ -485,10 +484,10 @@ static UIImage *AGARowIcon(NSString *name) {
 	UITableViewCell *cell = [[AGACell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	if (path.section) {
 		cell.textLabel.text = path.row == 0 ? @"What’s new" : @"Credits";
-		cell.imageView.image = path.row == 0 ? AGATile(@"zap", AGA_ORANGE) : AGATile(@"code", AGA_GREEN);
+		cell.imageView.image = path.row == 0 ? AGATile(@"zap", AGA_GRAY) : AGATile(@"code", AGA_GRAY);
 	} else {
 		cell.textLabel.text = path.row == 0 ? @"Theme" : @"Settings";
-		cell.imageView.image = path.row == 0 ? AGATile(@"brush", AGA_PURPLE) : AGATile(@"sliders", AGA_GRAY);
+		cell.imageView.image = path.row == 0 ? AGATile(@"brush", AGA_GRAY) : AGATile(@"sliders", AGA_GRAY);
 	}
 	cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 	return cell;

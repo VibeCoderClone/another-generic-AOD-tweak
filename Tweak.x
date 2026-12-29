@@ -243,7 +243,6 @@ static UIImage *agaWallpaper(void) {
 @end
 @implementation AGAAODController {
 	AGACanvas *_canvas;
-	CGFloat _scale;
 	NSTimer *_timer;
 	// the applied theme's element scripts that have triggers, back to front
 	NSMutableArray<AGAElementScript *> *_scripts;
@@ -271,17 +270,13 @@ static UIImage *agaWallpaper(void) {
 	NSDictionary *theme = agaPref(@"theme");
 	AGALog(@"building AOD view: bounds=%@ hasTheme=%d", NSStringFromCGRect(self.view.bounds), [theme isKindOfClass:NSDictionary.class]);
 	if (![theme isKindOfClass:NSDictionary.class]) theme = @{};
-	CGSize screen = self.view.bounds.size, design = AGACanvasSize(theme, screen);
-	_canvas = [[AGACanvas alloc] initWithFrame:(CGRect){CGPointZero, design} theme:theme];
-	// an iPad theme is fitted to whatever screen shows it
-	_scale = MIN(screen.width / design.width, screen.height / design.height);
-	_canvas.center = CGPointMake(screen.width / 2, screen.height / 2);
-	_canvas.transform = CGAffineTransformMakeScale(_scale, _scale);
+	// the theme is relative, so it is laid out for this screen and never scaled
+	_canvas = [[AGACanvas alloc] initWithFrame:self.view.bounds theme:theme];
 	_canvas.userInteractionEnabled = NO;
 	// the screen edge clips already, and the burn-in shift needs what lies just outside
 	_canvas.clipsElements = NO;
-	// a little oversized, for the burn-in shift
-	_wallpaper = [[UIImageView alloc] initWithFrame:CGRectInset(self.view.bounds, -8, -8)];
+	// exactly the screen, anything bigger shows the picture zoomed in
+	_wallpaper = [[UIImageView alloc] initWithFrame:self.view.bounds];
 	_wallpaper.contentMode = UIViewContentModeScaleAspectFill;
 	_wallpaper.clipsToBounds = YES;
 	[self.view addSubview:_wallpaper];
@@ -458,7 +453,7 @@ static UIImage *agaWallpaper(void) {
 	// kept between activations, so short ones don't reuse the same pixels
 	static NSUInteger step;
 	step = (step + 1) % 8;
-	_canvas.transform = CGAffineTransformMake(_scale, 0, 0, _scale, offsets[step][0], offsets[step][1]);
+	_canvas.transform = CGAffineTransformMakeTranslation(offsets[step][0], offsets[step][1]);
 	_shown.transform = CGAffineTransformMakeTranslation(offsets[step][0], offsets[step][1]);
 	_wallpaper.transform = CGAffineTransformMakeTranslation(offsets[step][0], offsets[step][1]);
 	AGALog(@"anti burn-in: offset=(%d, %d)", offsets[step][0], offsets[step][1]);
@@ -524,7 +519,7 @@ static UIImage *agaWallpaper(void) {
 	for (NSUInteger i = 0; i < 2; i++) {
 		UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
 		button.frame = CGRectMake(12 + i * 127, 76, 119, 48);
-		button.backgroundColor = i ? UIColor.systemRedColor : [UIColor colorWithWhite:0.3 alpha:1];
+		button.backgroundColor = [UIColor colorWithWhite:i ? 0.5 : 0.25 alpha:1];
 		button.tintColor = UIColor.whiteColor;
 		button.layer.cornerRadius = 12;
 		[button setTitle:i ? @"Exit" : @"Cancel" forState:UIControlStateNormal];
@@ -681,6 +676,7 @@ static void agaApplyLowPower(BOOL on) {
 
 static NSTimer *agaHeartbeat;
 static BOOL agaFaceIDPaused;
+static CFTimeInterval agaShownAt; // for "Turn off AOD after"
 
 // counts as a touch for SpringBoard's Auto-Lock countdown
 static void agaFakeActivity(void) {
@@ -982,6 +978,7 @@ static BOOL agaShow(void) {
 
 	agaKeepAwake(YES);
 	agaHolding = NO;
+	agaShownAt = CACurrentMediaTime();
 	// everything that isn't needed for the first frame waits until it is on screen
 	NSUInteger session = agaSession;
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -1066,8 +1063,10 @@ static void agaWatch(void) {
 			agaHide(@"unlocked");
 			return;
 		}
-		// quiet hours can start, or the battery run low, while the AOD is up
+		// quiet hours can start, the battery run low, or its time run out while the AOD is up
 		NSString *cutoff = agaCutoffReason();
+		double minutes = [agaPref(@"turnOffAfter") doubleValue];
+		if (!cutoff && minutes > 0 && CACurrentMediaTime() - agaShownAt >= minutes * 60) cutoff = @"time is up";
 		if (cutoff) {
 			agaHide(cutoff);
 			agaSleepScreen();

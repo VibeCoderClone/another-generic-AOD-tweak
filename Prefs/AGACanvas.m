@@ -277,6 +277,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 - (instancetype)initWithFrame:(CGRect)frame theme:(NSDictionary *)saved {
 	if ((self = [super initWithFrame:frame])) {
+		// everything below works in points of this canvas
+		saved = AGALoadTheme(saved, frame.size);
 		// what is behind the elements is the wallpaper, black is an element like any other
 		self.backgroundColor = UIColor.clearColor;
 		self.opaque = NO;
@@ -679,14 +681,32 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[self linkMasks];
 	AGAGroupsNormalize(_elements, _groups);
 	_theme[@"elements"] = _elements;
+	if (self.changed) self.changed([self storedTheme]);
+	[self setNeedsDisplay];
+	if (self.saved) self.saved();
+	if (self.edited) self.edited();
+}
+
+// the current theme, still in points
+- (NSDictionary *)pointTheme {
 	NSMutableDictionary *copy = [_theme mutableCopy];
 	copy[@"elements"] = [[NSArray alloc] initWithArray:_elements copyItems:YES];
 	// themes without groups stay as they were
 	copy[@"groups"] = _groups.count ? [[NSArray alloc] initWithArray:_groups copyItems:YES] : nil;
-	if (self.changed) self.changed(copy);
-	[self setNeedsDisplay];
-	if (self.saved) self.saved();
-	if (self.edited) self.edited();
+	return copy;
+}
+
+- (NSDictionary *)storedTheme {
+	return AGAStoreTheme([self pointTheme], self.bounds.size);
+}
+
+- (void)adaptFrom:(CGSize)from to:(CGSize)to {
+	NSDictionary *laid = AGALoadTheme(AGAStoreTheme([self pointTheme], from), to);
+	// the same objects, so the selection and the views stay theirs
+	[_elements enumerateObjectsUsingBlock:^(NSMutableDictionary *element, NSUInteger i, BOOL *stop) {
+		[element setDictionary:laid[@"elements"][i]];
+	}];
+	for (NSString *key in @[@"time", @"date"]) _theme[key] = laid[key];
 }
 
 - (CGRect)frameOf:(NSDictionary *)element {

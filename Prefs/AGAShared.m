@@ -22,12 +22,12 @@ void AGASet(NSString *key, id value) {
 	[super viewDidLoad];
 	self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 	self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
-	self.view.tintColor = AGAColor(AGA_BLUE);
+	self.view.tintColor = AGAColor(AGA_TEXT);
 }
 - (void)viewWillAppear:(BOOL)animated {
 	[super viewWillAppear:animated];
 	self.navigationController.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-	self.navigationController.navigationBar.tintColor = AGAColor(AGA_BLUE);
+	self.navigationController.navigationBar.tintColor = AGAColor(AGA_TEXT);
 }
 - (void)viewWillDisappear:(BOOL)animated {
 	[super viewWillDisappear:animated];

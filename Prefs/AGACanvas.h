@@ -1,5 +1,6 @@
 #import "AGAShared.h"
 #import "AGAGroups.h"
+#import "AGAUnits.h"
 
 #define AGA_MEDIA_DIR @"/var/mobile/Documents/agaodt_media"
 
@@ -7,7 +8,8 @@ static inline BOOL AGAIsPad(void) {
 	return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
 }
 
-// iPad themes carry their own design size, "canvas": [w, h]. Others fill the screen
+// The editor can preview a theme on another screen size, "canvas": [w, h]. The AOD always
+// lays it out for the screen it is on
 #define AGA_WALLPAPER_FILE @"/var/mobile/Documents/agaodt_wallpaper.jpg"
 
 static inline CGSize AGACanvasSize(NSDictionary *theme, CGSize fallback) {
@@ -36,6 +38,10 @@ static inline BOOL AGAIsPlainNull(NSDictionary *element) {
 - (instancetype)initWithFrame:(CGRect)frame theme:(NSDictionary *)theme;
 - (void)add:(NSString *)type frame:(CGRect)frame extra:(NSDictionary *)extra;
 - (void)save;
+// the theme as it is saved, relative to this canvas
+- (NSDictionary *)storedTheme;
+// lays the theme out again for a canvas of another size
+- (void)adaptFrom:(CGSize)from to:(CGSize)to;
 // videos are silent until this is YES, so thumbnails stay quiet
 @property (nonatomic) BOOL sound;
 // pauses every video, for a canvas that is going away

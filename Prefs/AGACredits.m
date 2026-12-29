@@ -74,7 +74,7 @@ static NSString *AGALicenseText(NSString *file) {
 		cell.detailTextLabel.text = AGALibraries()[path.row][1];
 	} else {
 		cell.textLabel.text = path.row == 0 ? @"License" : @"Thank you";
-		cell.imageView.image = path.row == 0 ? AGATile(@"scroll-text", AGA_BLUE) : AGATile(@"star", AGA_PINK);
+		cell.imageView.image = path.row == 0 ? AGATile(@"scroll-text", AGA_GRAY) : AGATile(@"star", AGA_GRAY);
 	}
 	return cell;
 }

@@ -6,10 +6,43 @@
 
 #pragma mark - Storage
 
+static NSString *AGAThemeError(NSDictionary *theme);
+
+// nil when there is nothing to convert
+static NSDictionary *AGARelativeData(NSDictionary *data) {
+	if (![data isKindOfClass:NSDictionary.class] || !data.count || AGAIsRelative(data) || AGAThemeError(@{@"data": data})) return nil;
+	// older themes without their own canvas were drawn on this screen, upright
+	CGSize screen = UIScreen.mainScreen.bounds.size;
+	CGSize upright = CGSizeMake(MIN(screen.width, screen.height), MAX(screen.width, screen.height));
+	return AGAStoreTheme(data, AGACanvasSize(data, upright));
+}
+
+// themes saved in points are converted once
+static NSArray *AGAMigrated(NSArray *themes) {
+	NSMutableArray *result = [NSMutableArray array];
+	BOOL changed = NO;
+	for (NSDictionary *item in themes) {
+		NSDictionary *data = AGARelativeData(item[@"data"]);
+		if (!data) {
+			[result addObject:item];
+			continue;
+		}
+		NSMutableDictionary *copy = [item mutableCopy];
+		copy[@"data"] = data;
+		[result addObject:copy];
+		changed = YES;
+	}
+	if (!changed) return themes;
+	AGASet(@"themes", result);
+	NSDictionary *applied = AGARelativeData(AGAGet(@"theme", nil));
+	if (applied) AGASet(@"theme", applied);
+	return result;
+}
+
 // "themes": [{id, name, description, icon, data}]. "theme" is the applied data, "activeTheme" its id
 static NSArray *AGAThemes(void) {
 	NSArray *themes = AGAGet(@"themes", nil);
-	if (themes) return themes;
+	if (themes) return AGAMigrated(themes);
 	// first run: keep the canvas made before themes existed, with its bright colours toned down
 	NSMutableDictionary *old = [AGAGet(@"theme", @{}) mutableCopy];
 	if (!old.count) return @[];
@@ -20,7 +53,7 @@ static NSArray *AGAThemes(void) {
 	AGASet(@"themes", themes);
 	AGASet(@"theme", old);
 	AGASet(@"activeTheme", identifier);
-	return themes;
+	return AGAMigrated(themes);
 }
 
 // live also updates what the AOD shows, otherwise that waits for Apply
@@ -67,7 +100,7 @@ static NSString *AGAScriptError(NSDictionary *owner) {
 static NSString *AGAThemeError(NSDictionary *theme) {
 	NSDictionary *data = theme[@"data"];
 	if (![data isKindOfClass:NSDictionary.class]) return @"Theme data is missing.";
-	for (NSString *key in @[@"color", @"time", @"date", @"hasClock"]) {
+	for (NSString *key in @[@"color", @"time", @"date", @"hasClock", @"units"]) {
 		if (data[key] && !AGASaneNumber(data[key], [key isEqual:@"color"] ? 0xffffff : 1000)) return [NSString stringWithFormat:@"Bad value for %@.", key];
 	}
 	NSArray *canvas = data[@"canvas"];
@@ -100,7 +133,7 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 			if (element[key] && ![element[key] isKindOfClass:NSString.class]) return @"An element is damaged.";
 		}
 		// the canvas reads these without checking their types again
-		for (NSString *key in @[@"z", @"scale", @"skewX", @"strokeWidth", @"borderWidth", @"outlineWidth", @"padding", @"bgX", @"bgY", @"bgRadius", @"fillAlpha", @"bg", @"bgCorners", @"bgInner", @"strokeInner", @"borderInner", @"outlineInner", @"exclude"]) {
+		for (NSString *key in @[@"z", @"scale", @"skewX", @"strokeWidth", @"borderWidth", @"outlineWidth", @"padding", @"bgX", @"bgY", @"bgRadius", @"fillAlpha", @"bg", @"bgCorners", @"bgInner", @"strokeInner", @"borderInner", @"outlineInner", @"exclude", @"stretch"]) {
 			if (element[key] && !AGASaneNumber(element[key], 1e15)) return @"An element has a bad setting.";
 		}
 		for (NSString *key in @[@"start", @"duration"]) {
@@ -164,7 +197,7 @@ static NSURL *AGAExport(NSDictionary *theme, NSError **error) {
 	}
 	NSMutableDictionary *package = [theme mutableCopy];
 	[package removeObjectForKey:@"id"];
-	[package addEntriesFromDictionary:@{@"format": AGAFormat, @"version": @1, @"media": media}];
+	[package addEntriesFromDictionary:@{@"format": AGAFormat, @"version": @2, @"media": media}];
 	NSData *bytes = [NSPropertyListSerialization dataWithPropertyList:package format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
 	if (!bytes) return nil;
 	if (bytes.length > AGAMaxFile) {
@@ -188,7 +221,7 @@ static BOOL AGAImport(NSURL *url, NSError **error) {
 	NSData *bytes = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:error];
 	if (!bytes) return NO;
 	NSDictionary *package = [NSPropertyListSerialization propertyListWithData:bytes options:NSPropertyListImmutable format:NULL error:nil];
-	if (![package isKindOfClass:NSDictionary.class] || ![package[@"format"] isEqual:AGAFormat] || ![package[@"version"] isEqual:@1]) {
+	if (![package isKindOfClass:NSDictionary.class] || ![package[@"format"] isEqual:AGAFormat] || ![@[@1, @2] containsObject:package[@"version"] ?: @0]) {
 		if (error) *error = AGAFail(@"This is not a theme file, or it needs a newer version of the tweak.");
 		return NO;
 	}
@@ -249,7 +282,7 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 			CGFloat w = image.size.width * scale, h = image.size.height * scale;
 			[image drawInRect:CGRectMake((size - w) / 2, (size - h) / 2, w, h)];
 		} else {
-			[AGAColor(AGA_PURPLE) setFill];
+			[AGAColor(AGA_GRAY) setFill];
 			UIRectFill(bounds);
 			[AGAIcon(@"brush", 38, AGAColor(AGA_TEXT), 2) drawAtPoint:CGPointMake((size - 38) / 2, (size - 38) / 2)];
 		}
@@ -260,13 +293,14 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 
 @interface AGANewTheme : UIViewController <PHPickerViewControllerDelegate>
 @property (nonatomic, copy) void (^create)(NSDictionary *theme);
+// the theme whose name, description and icon are edited, nil to make a new one
+@property (nonatomic, copy) NSDictionary *theme;
 @end
 
 @implementation AGANewTheme {
 	UITextField *_name, *_about;
 	UIImageView *_preview;
 	UILabel *_file;
-	UISegmentedControl *_device;
 	NSData *_icon;
 }
 - (UILabel *)caption:(NSString *)text {
@@ -289,11 +323,11 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	self.view.backgroundColor = UIColor.secondarySystemBackgroundColor;
-	self.view.tintColor = AGAColor(AGA_BLUE);
+	self.view.tintColor = AGAColor(AGA_TEXT);
 	_name = [self field:@"Project name"];
 	_about = [self field:@"Description"];
 
-	_preview = [[UIImageView alloc] initWithImage:[AGAIcon(@"picture", 34, AGAColor(AGA_BLUE), 1.6) imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal]];
+	_preview = [[UIImageView alloc] initWithImage:[AGAIcon(@"picture", 34, AGAColor(AGA_TEXT), 1.6) imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal]];
 	_preview.contentMode = UIViewContentModeCenter;
 	_preview.backgroundColor = UIColor.tertiarySystemFillColor;
 	_preview.layer.cornerRadius = 14;
@@ -313,17 +347,24 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 	[done setTitle:@"Create" forState:UIControlStateNormal];
 	[done setTitleColor:AGAColor(AGA_TEXT) forState:UIControlStateNormal];
 	done.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-	done.backgroundColor = AGAColor(AGA_BLUE_FILL);
+	done.backgroundColor = AGAColor(AGA_GRAY);
 	done.layer.cornerRadius = 10;
 	[done.heightAnchor constraintEqualToConstant:44].active = YES;
 	[done addTarget:self action:@selector(finish) forControlEvents:UIControlEventTouchUpInside];
 
-	_device = [[UISegmentedControl alloc] initWithItems:@[@"iPhone", @"iPad"]];
-	_device.selectedSegmentIndex = AGAIsPad() ? 1 : 0;
-	_device.accessibilityLabel = @"Theme device";
-	// on an iPad the normal canvas already is the iPad one
-	_device.hidden = AGAIsPad();
-	UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[[self caption:@"Project name"], _name, [self caption:@"Description"], _about, _device, icon, done]];
+	if (self.theme) {
+		_name.text = self.theme[@"name"];
+		_about.text = self.theme[@"description"];
+		_icon = self.theme[@"icon"];
+		if (_icon) {
+			_preview.contentMode = UIViewContentModeScaleAspectFill;
+			_preview.image = [UIImage imageWithData:_icon];
+			_file.text = @"Change image";
+		}
+		[done setTitle:@"Save" forState:UIControlStateNormal];
+	}
+
+	UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[[self caption:@"Project name"], _name, [self caption:@"Description"], _about, icon, done]];
 	all.axis = UILayoutConstraintAxisVertical;
 	all.spacing = 12;
 	[all setCustomSpacing:6 afterView:all.arrangedSubviews[0]];
@@ -370,11 +411,11 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 }
 - (void)finish {
 	NSString *name = [_name.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-	if (!name.length) name = [NSString stringWithFormat:@"Theme %lu", (unsigned long)AGAThemes().count + 1];
-	NSMutableDictionary *theme = [@{@"id": NSUUID.UUID.UUIDString, @"name": name, @"description": _about.text ?: @"", @"data": @{}} mutableCopy];
+	if (!name.length) name = self.theme[@"name"] ?: [NSString stringWithFormat:@"Theme %lu", (unsigned long)AGAThemes().count + 1];
+	NSMutableDictionary *theme = [self.theme mutableCopy] ?: [@{@"id": NSUUID.UUID.UUIDString, @"data": @{}} mutableCopy];
+	theme[@"name"] = name;
+	theme[@"description"] = _about.text ?: @"";
 	if (_icon) theme[@"icon"] = _icon;
-	// portrait iPad Air points
-	if (!AGAIsPad() && _device.selectedSegmentIndex == 1) theme[@"data"] = @{@"canvas": @[@820, @1180]};
 	self.create(theme);
 }
 @end
@@ -408,7 +449,7 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 		label.text = line;
 		label.numberOfLines = 0;
 		label.font = [UIFont systemFontOfSize:15];
-		label.textColor = [line hasPrefix:@"⚠"] ? AGAColor(AGA_RED) : UIColor.secondaryLabelColor;
+		label.textColor = [line hasPrefix:@"⚠"] ? UIColor.labelColor : UIColor.secondaryLabelColor;
 		[text addArrangedSubview:label];
 	}
 
@@ -493,6 +534,7 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 	UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
 	[alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
 	alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	alert.view.tintColor = AGAColor(AGA_TEXT);
 	// the file picker may still be on its way out
 	dispatch_async(dispatch_get_main_queue(), ^{ [self presentViewController:alert animated:YES completion:nil]; });
 }
@@ -517,10 +559,34 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 		[weakSelf dismissViewControllerAnimated:YES completion:^{ [weakSelf edit:theme]; }];
 	};
 	form.modalPresentationStyle = UIModalPresentationPopover;
-	form.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 	form.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItem;
+	[self presentForm:form];
+}
+- (void)presentForm:(AGANewTheme *)form {
+	form.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 	form.popoverPresentationController.delegate = self;
 	[self presentViewController:form animated:YES completion:nil];
+}
+- (void)editMetadata:(NSDictionary *)theme from:(UIView *)source {
+	AGANewTheme *form = [AGANewTheme new];
+	form.theme = theme;
+	__weak __typeof__(self) weakSelf = self;
+	form.create = ^(NSDictionary *edited) {
+		NSMutableArray *themes = [AGAThemes() mutableCopy];
+		for (NSUInteger i = 0; i < themes.count; i++) {
+			if (![themes[i][@"id"] isEqual:edited[@"id"]]) continue;
+			// only the metadata, the drawing is left as it is now
+			NSMutableDictionary *copy = [themes[i] mutableCopy];
+			for (NSString *key in @[@"name", @"description", @"icon"]) copy[key] = edited[key];
+			themes[i] = copy;
+		}
+		AGASet(@"themes", themes);
+		[weakSelf dismissViewControllerAnimated:YES completion:^{ [weakSelf reload]; }];
+	};
+	form.modalPresentationStyle = UIModalPresentationPopover;
+	form.popoverPresentationController.sourceView = source;
+	form.popoverPresentationController.sourceRect = source.bounds;
+	[self presentForm:form];
 }
 // keep it a popover on iPhone too
 - (UIModalPresentationStyle)adaptivePresentationStyleForPresentationController:(UIPresentationController *)controller traitCollection:(UITraitCollection *)traits {
@@ -581,13 +647,14 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 		NSMutableArray *actions = [NSMutableArray array];
 		if (!AGAThemeError(theme)) {
 			[actions addObject:[UIAction actionWithTitle:@"Apply" image:AGAMenuIcon(@"check") identifier:nil handler:^(UIAction *action) { [weakSelf apply:theme]; }]];
-			[actions addObject:[UIAction actionWithTitle:@"Edit" image:AGAMenuIcon(@"pencil") identifier:nil handler:^(UIAction *action) { [weakSelf edit:theme]; }]];
+			[actions addObject:[UIAction actionWithTitle:@"Edit Metadata" image:AGAMenuIcon(@"pencil") identifier:nil handler:^(UIAction *action) {
+				[weakSelf editMetadata:theme from:[weakTable cellForRowAtIndexPath:path] ?: weakTable];
+			}]];
 			[actions addObject:[UIAction actionWithTitle:@"Export" image:AGAMenuIcon(@"share") identifier:nil handler:^(UIAction *action) {
 				[weakSelf export:theme from:[weakTable cellForRowAtIndexPath:path] ?: weakTable];
 			}]];
 		}
 		UIAction *remove = [UIAction actionWithTitle:@"Delete" image:AGAMenuIcon(@"trash-2") identifier:nil handler:^(UIAction *action) { [weakSelf remove:theme]; }];
-		remove.attributes = UIMenuElementAttributesDestructive;
 		[actions addObject:remove];
 		return [UIMenu menuWithChildren:actions];
 	}];
@@ -599,20 +666,20 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 		done(YES);
 		[self remove:theme];
 	}];
-	remove.backgroundColor = AGAColor(AGA_PINK);
+	remove.backgroundColor = AGAColor(0x636366);
 	NSMutableArray *actions = [NSMutableArray arrayWithObject:remove];
 	if (!AGAThemeError(theme)) {
 		UIContextualAction *edit = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Edit" handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
 			done(YES);
 			[self edit:theme];
 		}];
-		edit.backgroundColor = AGAColor(AGA_BLUE_FILL);
+		edit.backgroundColor = AGAColor(AGA_GRAY);
 		[actions addObject:edit];
 		UIContextualAction *send = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Export" handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
 			done(YES);
 			[self export:theme from:[table cellForRowAtIndexPath:path] ?: table];
 		}];
-		send.backgroundColor = AGAColor(AGA_GRAY);
+		send.backgroundColor = AGAColor(0x3a3a3c);
 		[actions addObject:send];
 	}
 	return [UISwipeActionsConfiguration configurationWithActions:actions];

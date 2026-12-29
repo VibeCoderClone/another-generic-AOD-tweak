@@ -162,8 +162,15 @@ static const CGFloat AGAPanelWide = 500;
 }
 
 - (void)setSetting:(NSString *)key value:(id)value {
+	CGSize screen = UIScreen.mainScreen.bounds.size, from = AGACanvasSize(_canvas.theme, screen);
 	_canvas.theme[key] = value;
 	if (!value) [_canvas.theme removeObjectForKey:key];
+	// another preview size: the theme is relative, so it is laid out again
+	if ([key isEqual:@"canvas"]) {
+		CGSize to = AGACanvasSize(_canvas.theme, screen);
+		[_canvas adaptFrom:from to:to];
+		_canvas.bounds = (CGRect){CGPointZero, to};
+	}
 	[_canvas save];
 	// clamps the playhead to a shorter timeline
 	_canvas.time = _canvas.time;
@@ -175,7 +182,9 @@ static const CGFloat AGAPanelWide = 500;
 - (UIMenu *)viewMenu {
 	__weak __typeof__(self) weakSelf = self;
 	NSArray *current = _canvas.theme[@"canvas"];
-	NSMutableArray *items = [NSMutableArray array];
+	UIAction *own = [UIAction actionWithTitle:@"This device" image:nil identifier:nil handler:^(UIAction *ignored) { [weakSelf setSetting:@"canvas" value:nil]; }];
+	own.state = current ? UIMenuElementStateOff : UIMenuElementStateOn;
+	NSMutableArray *items = [NSMutableArray arrayWithObject:own];
 	for (NSArray *view in @[@[@"iPhone (vertical)", @390, @844], @[@"iPhone (horizontal)", @844, @390],
 			@[@"iPad (vertical)", @820, @1180], @[@"iPad (horizontal)", @1180, @820]]) {
 		NSArray *size = @[view[1], view[2]];
@@ -575,10 +584,7 @@ static NSData *AGAShrink(UIImage *image) {
 	[_canvas finishPath];
 	[_canvas save];
 	// the saved theme is what gets applied, not the one the editor opened with
-	NSMutableDictionary *theme = [_canvas.theme mutableCopy];
-	theme[@"elements"] = [[NSArray alloc] initWithArray:_canvas.elements copyItems:YES];
-	theme[@"groups"] = _canvas.groups.count ? [[NSArray alloc] initWithArray:_canvas.groups copyItems:YES] : nil;
-	if (self.apply) self.apply(theme);
+	if (self.apply) self.apply([_canvas storedTheme]);
 	[_applyButton setTitle:@"Applied" forState:UIControlStateNormal];
 	__weak UIButton *button = _applyButton;
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
