@@ -23,7 +23,7 @@ else
 end
 ```
 
-▶ always sends `"run"` with `aga.count == 1`, so it takes the `else` branch here.
+▶ always sends `"run"` with `self.count == 1`, so it takes the `else` branch here.
 
 ## Things to know
 

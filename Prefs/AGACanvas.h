@@ -62,9 +62,11 @@ static inline BOOL AGAIsPlainNull(NSDictionary *element) {
 - (double)value:(NSString *)key of:(NSDictionary *)element;
 // the keys a script may set on this element
 - (NSArray<NSString *> *)scriptPropertiesOf:(NSDictionary *)element;
-// plays what a script set. Only the picture changes, never the element or the theme
-- (void)animate:(NSArray<NSDictionary *> *)changes of:(NSDictionary *)element;
-// drops everything animate:of: changed
+// what a script of this element gets to see, for AGAScriptRunEvent. nil if it isn't on this canvas
+- (NSDictionary *)scriptItemOf:(NSDictionary *)element script:(NSString *)script;
+// plays what a script set, each change on its own "target". Only the picture changes, never the element or the theme
+- (void)animate:(NSArray<NSDictionary *> *)changes;
+// drops everything animate: changed
 - (void)clearAnimations;
 - (void)removeSelected;
 // a capital A in the element's font, colour and effects, on a clear square

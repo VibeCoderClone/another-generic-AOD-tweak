@@ -129,7 +129,7 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 			if (element[key] && !AGASaneNumber(element[key], 1e15)) return @"An element has a bad setting.";
 		}
 		if (element[@"color"] && !AGASaneNumber(element[@"color"], 0xffffff)) return @"An element has a bad color.";
-		for (NSString *key in @[@"shape", @"media", @"kind", @"uid", @"maskID", @"group", @"track"]) {
+		for (NSString *key in @[@"shape", @"media", @"kind", @"uid", @"maskID", @"group", @"track", @"name"]) {
 			if (element[key] && ![element[key] isKindOfClass:NSString.class]) return @"An element is damaged.";
 		}
 		// the canvas reads these without checking their types again

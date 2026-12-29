@@ -2,7 +2,7 @@
 
 Every element in a theme (the clock, a shape, a photo…) can have its own Lua script. A script can show text on the AOD, react to triggers and animate the element it belongs to.
 
-Scripting uses LuaJIT (Lua 5.1 syntax). This wiki describes `aga.api == 3`.
+Scripting uses LuaJIT (Lua 5.1 syntax). This wiki describes `aga.api == 4`.
 
 ## Pages
 
@@ -20,7 +20,7 @@ Scripting uses LuaJIT (Lua 5.1 syntax). This wiki describes `aga.api == 3`.
 | `print(...)`, `aga.log(...)` | Write to the output box, or to the log on the AOD |
 | `aga.show(text)` | Show text on the AOD |
 | `aga.trigger` | Why the script is running |
-| `aga.count` | How many times it has run |
+| `self.count` | How many times it has run |
 | `aga.api` | API version |
 | `element.property.set(...)` | Change or animate this element |
 | `element.X_POS`, `element.OPACITY`… | The properties you can change |

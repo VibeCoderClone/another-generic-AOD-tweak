@@ -633,31 +633,36 @@
 	[self endEditing:YES];
 	NSMutableDictionary *element = _canvas.selected;
 	if (![element[@"script"] length]) return;
-	NSDictionary *item = @{@"name": _canvas.name ?: @"", @"data": @{@"script": element[@"script"]}, @"properties": [_canvas scriptPropertiesOf:element]};
-	AGAPermission needed = AGAPermissionRun | (AGAScriptHasTriggers(element) ? AGAPermissionAuto : 0);
+	NSDictionary *item = [_canvas scriptItemOf:element script:element[@"script"]];
+	AGAPermission needed = AGAScriptNeeds(item, AGAScriptHasTriggers(element));
 	__weak __typeof__(self) weakSelf = self;
 	void (^then)(void) = ^{
 		if (!play) return;
-		NSString *error = nil, *shown = nil;
-		NSArray<NSDictionary *> *changes = nil;
 		[weakSelf.canvas clearAnimations];
-		NSString *printed = AGAScriptRunEvent(item, @"run", 1, &shown, &changes, &error);
-		if (error || printed.length || shown.length) {
-			UIAlertController *alert = [UIAlertController alertControllerWithTitle:error ? @"Script failed" : @"Output" message:error ?: [printed stringByAppendingString:shown ?: @""] preferredStyle:UIAlertControllerStyleAlert];
-			[alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-			[weakSelf.host presentViewController:alert animated:YES completion:nil];
-		}
-		if (!changes.count) return;
-		double longest = 0;
-		for (NSDictionary *change in changes) longest = MAX(longest, [change[@"seconds"] doubleValue]);
-		[weakSelf.canvas animate:changes of:element];
-		if (weakSelf.stepAside) weakSelf.stepAside(longest + 1);
+		// off the main thread, a script may be waiting for the network
+		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+			NSString *error = nil, *shown = nil;
+			NSArray<NSDictionary *> *changes = nil;
+			NSString *printed = AGAScriptRunEvent(item, @"run", 1, &shown, &changes, &error);
+			dispatch_async(dispatch_get_main_queue(), ^{
+				if (error || printed.length || shown.length) {
+					UIAlertController *alert = [UIAlertController alertControllerWithTitle:error ? @"Script failed" : @"Output" message:error ?: [printed stringByAppendingString:shown ?: @""] preferredStyle:UIAlertControllerStyleAlert];
+					[alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+					[weakSelf.host presentViewController:alert animated:YES completion:nil];
+				}
+				if (!changes.count) return;
+				double longest = 0;
+				for (NSDictionary *change in changes) longest = MAX(longest, [change[@"seconds"] doubleValue]);
+				[weakSelf.canvas animate:changes];
+				if (weakSelf.stepAside) weakSelf.stepAside(longest + 1);
+			});
+		});
 	};
 	if (![AGAGet(@"scripting", @NO) boolValue] || (AGAScriptPermissions(item) & needed) == needed) {
 		then();
 		return;
 	}
-	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Run this script?" message:needed & AGAPermissionAuto ? @"Its triggers will run it on the AOD without asking again. Only allow scripts you trust." : @"Only allow scripts you trust." preferredStyle:UIAlertControllerStyleAlert];
+	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Run this script?" message:[NSString stringWithFormat:@"%@Only allow scripts you trust.\n\n%@", needed & AGAPermissionAuto ? @"Its triggers will run it on the AOD without asking again. " : @"", AGAScriptNotice(item)] preferredStyle:UIAlertControllerStyleAlert];
 	[alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
 	[alert addAction:[UIAlertAction actionWithTitle:@"Allow" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
 		AGAScriptSetPermissions(item, needed | AGAScriptPermissions(item));

@@ -187,21 +187,39 @@ static void agaTapped(NSString *reason);
 
 #pragma mark - Wallpaper
 
-// a view that holds or shows the wallpaper. iOS keeps changing where it lives, so look for it
-static void agaFindWallpaper(UIView *view, UIImage **image, UIView **drawn) {
+// views that hold or show the wallpaper. iOS keeps changing where it lives, so look for them
+static void agaFindWallpaper(UIView *view, NSMutableArray<UIImage *> *images, NSMutableArray<UIView *> *drawn) {
 	NSString *name = NSStringFromClass(view.class);
 	if ([name containsString:@"Wallpaper"] || [name containsString:@"Poster"]) {
 		for (NSString *key in @[@"wallpaperImage", @"_displayedImage"]) {
-			if (*image || ![view respondsToSelector:NSSelectorFromString(key)]) continue;
+			if (![view respondsToSelector:NSSelectorFromString(key)]) continue;
 			@try {
 				id value = [view valueForKey:key];
-				if ([value isKindOfClass:UIImage.class]) *image = value;
+				if ([value isKindOfClass:UIImage.class]) [images addObject:value];
 			} @catch (NSException *exception) {}
 		}
 		CGSize size = view.bounds.size, screen = UIScreen.mainScreen.bounds.size;
-		if (!*drawn && size.width >= screen.width && size.height >= screen.height) *drawn = view;
+		if (size.width >= screen.width && size.height >= screen.height) [drawn addObject:view];
 	}
-	for (UIView *child in view.subviews) agaFindWallpaper(child, image, drawn);
+	for (UIView *child in view.subviews) agaFindWallpaper(child, images, drawn);
+}
+
+// a capture can "succeed" and still be all black: mid-lock, or when another process draws the wallpaper
+static BOOL agaIsBlack(UIImage *image) {
+	static const size_t side = 64;
+	uint8_t pixels[64 * 64 * 4] = {0};
+	CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+	CGContextRef context = CGBitmapContextCreate(pixels, side, side, 8, side * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+	CGColorSpaceRelease(space);
+	if (!context) return NO;
+	UIGraphicsPushContext(context);
+	[image drawInRect:CGRectMake(0, 0, side, side)];
+	UIGraphicsPopContext();
+	CGContextRelease(context);
+	for (size_t i = 0; i < sizeof(pixels); i += 4) {
+		if (pixels[i] > 3 || pixels[i + 1] > 3 || pixels[i + 2] > 3) return NO;
+	}
+	return YES;
 }
 
 // iOS 15 keeps a copy on disk
@@ -219,26 +237,31 @@ static UIImage *agaStoredWallpaper(void) {
 }
 
 static UIImage *agaWallpaper(void) {
-	UIImage *image = nil;
-	UIView *drawn = nil;
+	NSMutableArray<UIImage *> *images = [NSMutableArray array];
+	NSMutableArray<UIView *> *drawn = [NSMutableArray array];
 	for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
 		if (![scene isKindOfClass:UIWindowScene.class]) continue;
-		for (UIWindow *window in ((UIWindowScene *)scene).windows) agaFindWallpaper(window, &image, &drawn);
+		for (UIWindow *window in ((UIWindowScene *)scene).windows) agaFindWallpaper(window, images, drawn);
 	}
-	if (!image) image = agaStoredWallpaper();
-	if (!image && drawn) {
+	for (UIImage *image in images) {
+		if (!agaIsBlack(image)) return image;
+	}
+	UIImage *stored = agaStoredWallpaper();
+	if (stored && !agaIsBlack(stored)) return stored;
+	for (UIView *view in drawn) {
 		__block BOOL whole = NO;
 		// the view can be larger than the screen and off centre (parallax), so keep its place
 		CGRect screen = (CGRect){CGPointZero, UIScreen.mainScreen.bounds.size};
-		CGRect place = [drawn convertRect:drawn.bounds toView:nil];
-		if (!CGRectContainsRect(CGRectInset(place, -1, -1), screen)) place = drawn.bounds;
+		CGRect place = [view convertRect:view.bounds toView:nil];
+		if (!CGRectContainsRect(CGRectInset(place, -1, -1), screen)) place = view.bounds;
 		UIImage *picture = [[[UIGraphicsImageRenderer alloc] initWithSize:screen.size] imageWithActions:^(UIGraphicsImageRendererContext *context) {
-			whole = [drawn drawViewHierarchyInRect:place afterScreenUpdates:NO];
+			whole = [view drawViewHierarchyInRect:place afterScreenUpdates:NO];
 		}];
-		if (whole) image = picture;
+		if (whole && !agaIsBlack(picture)) return picture;
+		AGALog(@"wallpaper: capture of %@ rejected (complete=%d)", view.class, whole);
 	}
-	if (!image) AGAError(@"wallpaper not found, black is shown behind the theme");
-	return image;
+	AGAError(@"wallpaper not found, keeping the last one");
+	return nil;
 }
 
 @interface AGAAODController : UIViewController
@@ -319,16 +342,15 @@ static UIImage *agaWallpaper(void) {
 - (void)loadScripts {
 	_scripts = [NSMutableArray array];
 	if (![agaPref(@"scripting") boolValue]) return;
-	NSString *name = @"";
 	for (NSDictionary *item in agaPref(@"themes")) {
-		if ([item[@"id"] isEqual:agaPref(@"activeTheme")]) name = item[@"name"];
+		if ([item[@"id"] isEqual:agaPref(@"activeTheme")]) _canvas.name = item[@"name"];
 	}
-	AGAPermission needed = AGAPermissionRun | AGAPermissionAuto;
 	BOOL refused = NO;
 	for (NSDictionary *element in _canvas.elements) {
 		// a hidden element's script stays off too
 		if ([_canvas flag:@"hidden" of:element] || !AGAScriptHasTriggers(element) || ![element[@"script"] length]) continue;
-		NSDictionary *item = @{@"name": name, @"data": @{@"script": element[@"script"]}, @"properties": [_canvas scriptPropertiesOf:element]};
+		NSDictionary *item = [_canvas scriptItemOf:element script:element[@"script"]];
+		AGAPermission needed = AGAScriptNeeds(item, YES);
 		if ((AGAScriptPermissions(item) & needed) != needed) {
 			refused = YES;
 			AGALog(@"script triggers skipped for a %@ element, no permission for this version", element[@"type"]);
@@ -426,7 +448,7 @@ static UIImage *agaWallpaper(void) {
 
 - (void)finished:(AGAElementScript *)script trigger:(NSString *)trigger printed:(NSString *)printed shown:(NSString *)shown changes:(NSArray<NSDictionary *> *)changes error:(NSString *)error {
 	if (_stopped) return;
-	[_canvas animate:changes of:script.element];
+	[_canvas animate:changes];
 	if ([trigger isEqualToString:@"tap"]) script.tapQueued = NO;
 	if (printed.length) AGALog(@"script (%@): %@", trigger, printed);
 	if (error) AGALog(@"script (%@) failed: %@", trigger, error);
@@ -465,6 +487,7 @@ static UIImage *agaWallpaper(void) {
 }
 - (void)tick {
 	[self shift];
+	if (!_wallpaper.image) [self loadWallpaper];
 	[_canvas setNeedsDisplay];
 	AGALog(@"tick: offset=(%.0f, %.0f) brightness=%.2f", _canvas.drift.x, _canvas.drift.y, UIScreen.mainScreen.brightness);
 }
@@ -559,13 +582,14 @@ static UIImage *agaWallpaper(void) {
 			});
 		}
 	}
-	_wallpaper.image = wallpaper;
+	// nothing readable since the respring: the last one that was saved
+	_wallpaper.image = wallpaper ?: [UIImage imageWithContentsOfFile:AGA_WALLPAPER_FILE];
 }
 // sound, video and the timeline, started once the first frame is on screen
 - (void)start {
 	if (!agaCovered) [_canvas resumeMedia];
-	// tries again if nothing was found before the window went up
-	if (!_wallpaper.image) [self loadWallpaper];
+	// looks again if nothing was found before the window went up, a fresh one is just reused
+	[self loadWallpaper];
 }
 - (void)setCovered:(BOOL)covered {
 	_canvas.hidden = covered;

@@ -110,8 +110,8 @@ static CGFloat AGAEase(NSArray<NSNumber *> *curve, CGFloat t) {
 static id AGAMix(NSDictionary *change, CGFloat p) {
 	NSString *key = change[@"key"];
 	// these can't be in between, they flip half way
-	if ([@[@"hidden", @"text", @"shape"] containsObject:key]) return p < 0.5 ? change[@"from"] : change[@"to"];
-	if ([key isEqual:@"color"]) {
+	if ([@[@"hidden", @"text", @"shape", @"bg"] containsObject:key]) return p < 0.5 ? change[@"from"] : change[@"to"];
+	if ([key isEqual:@"color"] || [key hasSuffix:@"Color"]) {
 		uint32_t from = [change[@"from"] unsignedIntValue], to = [change[@"to"] unsignedIntValue], mixed = 0;
 		for (int shift = 0; shift <= 16; shift += 8) {
 			double a = (from >> shift) & 0xff, b = (to >> shift) & 0xff;
@@ -625,6 +625,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	if ([key isEqual:@"alpha"] || [key isEqual:@"zoom"] || [key isEqual:@"speed"] || [key isEqual:@"volume"] || [key isEqual:@"scale"] || [key isEqual:@"fillAlpha"]) return 100;
 	if ([key isEqual:@"radius"]) return 12;
 	if ([key isEqual:@"line"]) return 5;
+	if ([key isEqual:@"strokeColor"] || [key isEqual:@"borderColor"] || [key isEqual:@"outlineColor"]) return 0xffffff;
+	if ([key isEqual:@"bgColor"]) return 0x2c2c2e;
 	if ([key isEqual:@"font"]) return AGAIsLabel(element) ? [_theme[type] doubleValue] : [[self read:@"h" of:element] doubleValue] / 1.2;
 	if ([key isEqual:@"color"]) {
 		if (AGAIsLabel(element)) return [_theme[@"color"] unsignedIntValue];
@@ -652,7 +654,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	if (![element[@"strokeInner"] boolValue]) extra = MAX(extra, [self value:@"strokeWidth" of:element]);
 	if (![element[@"borderInner"] boolValue]) extra = MAX(extra, [self value:@"borderWidth" of:element]);
 	extra = MAX(extra, [self value:@"outlineWidth" of:element] * 3);
-	if ([element[@"bg"] boolValue]) extra = MAX(extra, fabs([self value:@"padding" of:element]) + MAX(fabs([self value:@"bgX" of:element]), fabs([self value:@"bgY" of:element])));
+	if ([[self read:@"bg" of:element] boolValue]) extra = MAX(extra, fabs([self value:@"padding" of:element]) + MAX(fabs([self value:@"bgX" of:element]), fabs([self value:@"bgY" of:element])));
 	if (element[@"effect"]) extra = MAX(extra, 24);
 	return ceil(extra);
 }
@@ -1187,7 +1189,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (UIColor *)color:(NSString *)key of:(NSDictionary *)element fallback:(uint32_t)fallback {
-	return AGAColor(element[key] ? [element[key] unsignedIntValue] : fallback);
+	id value = [self read:key of:element];
+	return AGAColor(value ? [value unsignedIntValue] : fallback);
 }
 
 - (void)drawBackground:(NSDictionary *)element in:(CGRect)bounds {
@@ -1304,7 +1307,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		CGContextSetShadowWithColor(context, glow ? CGSizeZero : CGSizeMake(0, 6), glow ? 18 : 10, shade.CGColor);
 		CGContextBeginTransparencyLayer(context, NULL);
 	}
-	if ([element[@"bg"] boolValue]) [self drawBackground:element in:bounds];
+	if ([[self read:@"bg" of:element] boolValue]) [self drawBackground:element in:bounds];
 	CGFloat stroke = [self value:@"strokeWidth" of:element];
 	BOOL inner = [element[@"strokeInner"] boolValue];
 	UIColor *edge = [self color:@"strokeColor" of:element fallback:0xffffff];
@@ -1848,7 +1851,39 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		if (element[@"media"]) [keys addObject:@"speed"];
 		if ([element[@"kind"] isEqual:@"video"]) [keys addObject:@"volume"];
 	}
+	if ([type isEqual:@"audio"]) [keys addObjectsFromArray:@[@"speed", @"volume"]];
+	// the rest belongs to what is actually drawn
+	if ([type isEqual:@"audio"] || [type isEqual:@"null"]) return keys;
+	[keys addObjectsFromArray:@[@"z", @"scale", @"skewX", @"borderWidth", @"borderColor", @"outlineWidth", @"outlineColor", @"bg", @"padding", @"bgX", @"bgY", @"bgRadius", @"bgColor"]];
+	if (![type isEqual:@"picture"]) [keys addObjectsFromArray:@[@"strokeWidth", @"strokeColor", @"fillAlpha"]];
 	return keys;
+}
+
+// an element's own name, or what kind of thing it is
+- (NSString *)scriptNameOf:(NSDictionary *)element {
+	if ([element[@"name"] isKindOfClass:NSString.class] && [element[@"name"] length]) return element[@"name"];
+	if ([element[@"kind"] isEqual:@"video"]) return @"Video";
+	if ([element[@"kind"] isEqual:@"gif"]) return @"GIF";
+	if ([element[@"vector"] boolValue]) return @"Vector path";
+	NSString *type = element[@"type"];
+	if ([type isEqual:@"shape"]) return @{@"square": @"Square", @"circle": @"Circle", @"star": @"Star"}[element[@"shape"] ?: @""] ?: @"Rectangle";
+	return @{@"time": @"Clock", @"date": @"Date", @"pen": @"Drawing", @"text": @"Text", @"picture": @"Photo", @"audio": @"Audio", @"null": @"Null"}[type ?: @""] ?: @"Layer";
+}
+
+- (NSDictionary *)scriptItemOf:(NSDictionary *)element script:(NSString *)script {
+	NSUInteger own = [_elements indexOfObjectIdenticalTo:(NSMutableDictionary *)element];
+	if (own == NSNotFound) return nil;
+	NSMutableArray *described = [NSMutableArray array];
+	for (NSDictionary *other in _elements) {
+		NSDictionary *group = AGAGroupOf(_groups, other);
+		[described addObject:@{@"name": [self scriptNameOf:other], @"type": other[@"type"] ?: @"",
+			@"group": group ? @([_groups indexOfObjectIdenticalTo:(NSMutableDictionary *)group]) : @-1,
+			@"properties": [self scriptPropertiesOf:other]}];
+	}
+	NSMutableDictionary *item = [@{@"name": _name ?: @"", @"data": @{@"script": [script copy] ?: @""}, @"elements": described,
+		@"groups": [_groups valueForKey:@"name"] ?: @[], @"targets": [_elements copy], @"self": @(own)} mutableCopy];
+	item[@"uid"] = element[@"uid"];
+	return item;
 }
 
 // where a change without a start value starts from
@@ -1864,19 +1899,30 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	return @([self value:key of:element]);
 }
 
-- (void)animate:(NSArray<NSDictionary *> *)changes of:(NSDictionary *)element {
-	if (!element || !changes.count) return;
-	NSMutableDictionary *running = [_animations objectForKey:element] ?: [NSMutableDictionary dictionary];
+- (void)animate:(NSArray<NSDictionary *> *)changes {
 	CFTimeInterval now = CACurrentMediaTime();
 	for (NSDictionary *change in changes) {
+		NSDictionary *element = change[@"target"];
+		// it may have been removed while the script was running
+		if ([_elements indexOfObjectIdenticalTo:(NSMutableDictionary *)element] == NSNotFound) continue;
+		NSMutableDictionary *running = [_animations objectForKey:element] ?: [NSMutableDictionary dictionary];
 		NSMutableDictionary *entry = [change mutableCopy];
+		[entry removeObjectForKey:@"target"];
 		if (!entry[@"from"]) entry[@"from"] = [self currentValue:change[@"key"] of:element];
 		entry[@"start"] = @(now);
 		running[change[@"key"]] = entry;
+		[_animations setObject:running forKey:element];
+		if (![_live objectForKey:element]) [_live setObject:[NSMutableDictionary dictionary] forKey:element];
 	}
-	[_animations setObject:running forKey:element];
-	if (![_live objectForKey:element]) [_live setObject:[NSMutableDictionary dictionary] forKey:element];
-	[self supersede:[NSSet setWithArray:[changes valueForKey:@"key"]] of:element];
+	if (!_animations.count) return;
+	// width and height set together have to be seen together
+	for (NSDictionary *element in NSAllMapTableKeys(_animations)) {
+		NSMutableSet *keys = [NSMutableSet set];
+		for (NSDictionary *change in changes) {
+			if (change[@"target"] == element) [keys addObject:change[@"key"]];
+		}
+		if (keys.count) [self supersede:keys of:element];
+	}
 	// runs only while something moves, so the display can idle. The refresh cap applies to it
 	if (!_link) {
 		_link = [CADisplayLink displayLinkWithTarget:self selector:@selector(animationFrame)];

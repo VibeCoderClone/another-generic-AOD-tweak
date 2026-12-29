@@ -7,6 +7,7 @@
 	NSMutableDictionary *_element;
 	UITextView *_source, *_output;
 	UIBarButtonItem *_triggers;
+	BOOL _running;
 	// so an older preview doesn't end a newer one
 	NSUInteger _preview;
 }
@@ -36,7 +37,8 @@
 	UIBarButtonItem *run = [[UIBarButtonItem alloc] initWithImage:AGAMenuIcon(@"play") style:UIBarButtonItemStyleDone target:self action:@selector(run)];
 	run.accessibilityLabel = @"Run";
 	_triggers = [[UIBarButtonItem alloc] initWithTitle:@"Triggers" menu:[self triggerMenu]];
-	self.navigationItem.rightBarButtonItems = @[run, _triggers];
+	UIBarButtonItem *name = [[UIBarButtonItem alloc] initWithTitle:@"Name" style:UIBarButtonItemStylePlain target:self action:@selector(rename)];
+	self.navigationItem.rightBarButtonItems = @[run, _triggers, name];
 
 	_source = [self textView];
 	_source.text = _element[@"script"] ?: @"print(\"hello from aga\")";
@@ -90,15 +92,32 @@
 	BOOL example = !old && [text isEqualToString:@"print(\"hello from aga\")"] && !AGAScriptHasTriggers(_element);
 	if (example || text == old || [text isEqualToString:old]) return;
 	_element[@"script"] = text.length ? [text copy] : nil;
+	// keeps presistStorage with the element when its script is edited
+	if (text.length && !_element[@"uid"]) _element[@"uid"] = NSUUID.UUID.UUIDString;
 	[_canvas save];
 }
 
+// what aga:FindFirstChild looks for
+- (void)rename {
+	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Element name" message:@"Scripts find it with aga:FindFirstChild(name)." preferredStyle:UIAlertControllerStyleAlert];
+	[alert addTextFieldWithConfigurationHandler:^(UITextField *field) { field.text = self->_element[@"name"]; }];
+	[alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	__weak UIAlertController *weakAlert = alert;
+	[alert addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+		NSString *name = weakAlert.textFields.firstObject.text;
+		self->_element[@"name"] = name.length ? name : nil;
+		[self->_canvas save];
+	}]];
+	alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	[self presentViewController:alert animated:YES completion:nil];
+}
+
 - (NSDictionary *)item {
-	return @{@"name": _canvas.name ?: @"", @"data": @{@"script": [_source.text copy]}, @"properties": [_canvas scriptPropertiesOf:_element]};
+	return [_canvas scriptItemOf:_element script:_source.text];
 }
 
 - (AGAPermission)needed {
-	return AGAPermissionRun | (AGAScriptHasTriggers(_element) ? AGAPermissionAuto : 0);
+	return AGAScriptNeeds([self item], AGAScriptHasTriggers(_element));
 }
 
 // asks once for each version of the script, only when it could actually run
@@ -111,8 +130,8 @@
 	}
 	BOOL automatic = needed & AGAPermissionAuto;
 	UIAlertController *alert = [UIAlertController alertControllerWithTitle:automatic ? @"Run this script automatically?" : @"Run this script?"
-		message:automatic ? @"Its triggers will run it on the AOD without asking again. Only allow scripts you trust. You are asked again when the script or theme name changes."
-			: @"Only allow scripts you trust. You are asked again when the script or theme name changes."
+		message:[NSString stringWithFormat:@"%@Only allow scripts you trust. You are asked again when the script or theme name changes.\n\n%@",
+			automatic ? @"Its triggers will run it on the AOD without asking again. " : @"", AGAScriptNotice(item)]
 		preferredStyle:UIAlertControllerStyleAlert];
 	[alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
 	[alert addAction:[UIAlertAction actionWithTitle:@"Allow" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -130,24 +149,40 @@
 	[self allow:^{ [self show]; }];
 }
 
+// off the main thread, a script may be waiting for the network
 - (void)show {
-	NSString *error = nil, *shown = nil;
-	NSArray<NSDictionary *> *changes = nil;
+	if (_running) return;
+	_running = YES;
 	// every run starts from the theme's own values
 	[_canvas clearAnimations];
-	NSString *printed = AGAScriptRunEvent([self item], @"run", 1, &shown, &changes, &error);
+	NSDictionary *item = [self item];
+	_output.textColor = UIColor.secondaryLabelColor;
+	_output.text = @"Running…";
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		NSString *error = nil, *shown = nil;
+		NSArray<NSDictionary *> *changes = nil;
+		NSString *printed = AGAScriptRunEvent(item, @"run", 1, &shown, &changes, &error);
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[self finished:printed shown:shown changes:changes error:error];
+		});
+	});
+}
+
+- (void)finished:(NSString *)printed shown:(NSString *)shown changes:(NSArray<NSDictionary *> *)changes error:(NSString *)error {
+	_running = NO;
 	if (error) AGALog(@"script failed: %@", error);
 	if (shown.length) printed = [printed stringByAppendingFormat:@"On the AOD this shows:\n%@", shown];
 	_output.textColor = error ? AGAColor(AGA_RED) : UIColor.labelColor;
 	_output.text = error ?: (printed.length ? printed : changes.count ? @"Playing on the canvas." : @"Done, nothing printed.");
-	if (changes.count) [self preview:changes];
+	// not if the page was left meanwhile
+	if (changes.count && self.view.window) [self preview:changes];
 }
 
 // half height shows the canvas. The theme itself is not changed
 - (void)preview:(NSArray<NSDictionary *> *)changes {
 	UISheetPresentationController *sheet = self.navigationController.sheetPresentationController;
 	[sheet animateChanges:^{ sheet.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierMedium; }];
-	[_canvas animate:changes of:_element];
+	[_canvas animate:changes];
 	double longest = 0;
 	for (NSDictionary *change in changes) longest = MAX(longest, [change[@"seconds"] doubleValue]);
 	NSUInteger preview = ++_preview;

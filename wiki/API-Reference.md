@@ -11,7 +11,7 @@ They are the same function. Values are separated by tabs.
 
 <!-- element: time -->
 ```lua
-print("trigger:", aga.trigger, "count:", aga.count)
+print("trigger:", aga.trigger, "count:", self.count)
 aga.log("API version", aga.api)
 ```
 
@@ -35,13 +35,69 @@ In the editor the text is listed under *"On the AOD this shows:"*.
 
 A string: `"run"`, `"once"`, `"tap"`, `"after"` or `"loop"`. See [Triggers](Triggers.md).
 
-## aga.count
+## self.count
 
 The number of times this element's script has run since the AOD appeared, counting **all** its triggers. It starts at 1, and is always 1 for ▶.
 
 ## aga.api
 
-The API version, currently `3`.
+The API version, currently `4`.
+
+## self
+
+The element the script belongs to. It has `self.name`, `self.type`, `self.count`, `self.presistStorage` and its properties.
+
+```lua
+self.x:set(40)
+self.color:set("#ff8800", 1)            -- value, seconds, graph (both optional)
+self.color:set(Color.new(255, 136, 0))  -- or a number like 0xff8800
+self.position:set(Vector3.new(10, 200, 0), 0.5)
+self.size:set(Vector3.new(120, 80))     -- width, height
+```
+
+A property the element doesn't have is `nil`, so check before using it: `if self.text then ... end`.
+
+| Value | Properties |
+| --- | --- |
+| Number | `x`, `y`, `z`, `width`, `height`, `font_size`, `opacity`, `rotation`, `scale`, `skew`, `corner_radius`, `line_width`, `zoom`, `offset_x`, `offset_y`, `speed`, `volume`, `fill_opacity`, `stroke_width`, `border_width`, `outline_width`, `padding`, `background_x`, `background_y`, `background_radius` |
+| Colour | `color`, `stroke_color`, `border_color`, `outline_color`, `background_color` |
+| `true`/`false` | `hidden`, `background` |
+| Text | `text`, `shape` (`"rect"`, `"square"`, `"circle"`, `"star"`) |
+| `Vector3` | `position`, `size` |
+
+Changes last until the AOD closes. The theme itself is never changed.
+
+### self.presistStorage
+
+A table that is kept between runs, separately for each element. It holds text keys with text, number or true/false values, up to 256 entries and 64 KB. `persistStorage` works too. It is saved only when the script finishes without an error, and ▶ in the editor saves to it as well.
+
+```lua
+self.presistStorage.visits = (self.presistStorage.visits or 0) + 1
+```
+
+## Finding elements
+
+- `aga:FindFirstChild(name)` returns the first element with that name, or `nil`. Name an element with **Name** on its script page. Unnamed ones are called `Clock`, `Date`, `Text`, `Rectangle`, `Square`, `Circle`, `Star`, `Photo`, `Video`, `GIF`, `Drawing`, `Vector path`, `Audio` or `Null`.
+- `aga:GetChildrenAs(type)` returns a list. Types: `time`, `date`, `text`, `shape`, `picture`, `pen`, `audio`, `null`.
+- `aga:GetAscendant()` returns every element, back to front. A layer group is a table of its own, with a `name`.
+
+## aga.https:send(host, port, headers, body, method)
+
+Only `host` is required. It may include a path: `"api.example.com/v1/status"`. The port is 443, and the method is `GET`, or `POST` when there is a body.
+
+```lua
+local response, why = aga.https:send("api.example.com/v1", nil, {Accept = "application/json"})
+if not response then aga.show(why) return end
+aga.show(response.code .. " " .. (response.headers.server or "?"))
+-- also response.body, or response[1], response[2], response[3]
+```
+
+- **Write the address out as text in the script.** It is listed before you allow the script, and nothing else can be contacted, so an address put together with `..` is refused.
+- TLS 1.2 only, with a valid certificate. A server that only speaks TLS 1.3 fails.
+- Redirects are not followed, you get the 3xx response. No cookies.
+- At most 4 requests in a run, 10 seconds each, 256 KB per response. Waiting doesn't count against the run time.
+- Looping scripts wait longer after a slow request. A short loop with a request still costs battery.
+- Other scripts wait while a request is running.
 
 ## Standard Lua
 
@@ -54,7 +110,7 @@ The API version, currently `3`.
 
 ### Three surprises
 
-**Variables are forgotten.** Every run starts fresh. Use `aga.count` to step through things.
+**Variables are forgotten.** Every run starts fresh. Use `self.count` to step through things.
 
 **There is no clock.** Without `os`, a script cannot read the time or date.
 
@@ -62,7 +118,7 @@ The API version, currently `3`.
 
 <!-- element: time -->
 ```lua
-math.randomseed(aga.count)
+math.randomseed(self.count)
 print(math.random(1, 100))
 ```
 

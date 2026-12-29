@@ -9,6 +9,8 @@ typedef NS_OPTIONS(NSUInteger, AGAPermission) {
 	AGAPermissionRun = 1 << 0,
 	// run by itself, from a trigger
 	AGAPermissionAuto = 1 << 1,
+	// aga.https, only to the hosts written in the script
+	AGAPermissionNetwork = 1 << 2,
 	// add one bit for each API a script can be given
 };
 
@@ -17,11 +19,17 @@ typedef NS_OPTIONS(NSUInteger, AGAPermission) {
 AGAPermission AGAScriptPermissions(NSDictionary *item);
 void AGAScriptSetPermissions(NSDictionary *item, AGAPermission permissions);
 
+// what a script has to be granted before it runs, automatic when triggers will run it
+AGAPermission AGAScriptNeeds(NSDictionary *item, BOOL automatic);
+// which addresses the script can contact, for the question that grants it
+NSString *AGAScriptNotice(NSDictionary *item);
+
 // what the script printed, or nil with the reason in *error
 NSString *AGAScriptRun(NSDictionary *item, NSString **error);
 // with aga.trigger and aga.count set. *shown is the aga.show() text, nil if not called.
-// item[@"properties"] lists what the element has (-[AGACanvas scriptPropertiesOf:]),
-// *changes is what the script set, for -[AGACanvas animate:of:]
+// item comes from -[AGACanvas scriptItemOf:script:],
+// *changes is what the script set, for -[AGACanvas animate:]. Network calls block,
+// so this must not run on the main thread
 NSString *AGAScriptRunEvent(NSDictionary *item, NSString *trigger, NSUInteger count, NSString **shown, NSArray<NSDictionary *> **changes, NSString **error);
 
 // element "triggers": once and tap are on or off, after and loop are seconds (0 is off)

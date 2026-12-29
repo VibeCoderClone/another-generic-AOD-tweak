@@ -22,7 +22,7 @@ Any element. Trigger: **Repeat every 5 s**. ▶ previews the first half only.
 <!-- element: time -->
 ```lua
 local smooth = graph.new(0.42, 0, 0.58, 1)
-local target = aga.count % 2 == 1 and 30 or 100
+local target = self.count % 2 == 1 and 30 or 100
 element.property.set(element.OPACITY, smooth, nil, target, 4)
 ```
 
@@ -32,7 +32,7 @@ Any element. Trigger: **On tap**.
 
 <!-- element: time -->
 ```lua
-local target = aga.count % 2 == 1 and 10 or 100
+local target = self.count % 2 == 1 and 10 or 100
 element.property.set(element.OPACITY, graph.new(0, 0, 0.58, 1), nil, target, 0.5)
 ```
 
@@ -68,7 +68,7 @@ Shape, text, drawing, clock or date. Trigger: **Repeat every 10 s**.
 <!-- element: shape -->
 ```lua
 local colors = {0x0a4a8f, 0x512468, 0x1f6b35, 0x8a5708}
-local next_color = colors[(aga.count - 1) % #colors + 1]
+local next_color = colors[(self.count - 1) % #colors + 1]
 element.property.set(element.COLOR, graph.new(0, 0, 1, 1), nil, next_color, 2)
 ```
 
@@ -79,7 +79,7 @@ Text element. Trigger: **Repeat every 30 s**. Make the text box wide enough for 
 <!-- element: text -->
 ```lua
 local lines = {"Breathe", "Drink water", "Stretch"}
-element.property.set(element.TEXT, nil, lines[(aga.count - 1) % #lines + 1])
+element.property.set(element.TEXT, nil, lines[(self.count - 1) % #lines + 1])
 ```
 
 ## Two steps
