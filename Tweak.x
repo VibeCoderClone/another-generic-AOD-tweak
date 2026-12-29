@@ -255,7 +255,6 @@ static UIImage *agaWallpaper(void) {
 	CFTimeInterval _jolt, _firstJolt;
 	NSUInteger _jolts;
 	UIView *_ask;
-	UITapGestureRecognizer *_leave;
 }
 - (BOOL)_canShowWhileLocked {
 	return YES;
@@ -287,10 +286,18 @@ static UIImage *agaWallpaper(void) {
 	[self.view addSubview:_canvas];
 	[self loadScripts];
 	[self shift];
-	// touches do nothing, a shake asks to leave. The side button always works
+	// tap to get back to the lock screen, a shake works too
+	UITapGestureRecognizer *leave = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(screenTapped)];
+	[self.view addGestureRecognizer:leave];
 	BOOL tappable = NO;
 	for (AGAElementScript *script in _scripts) tappable |= [script.triggers[@"tap"] boolValue];
-	if (tappable) [self.view addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(scriptTapped)]];
+	if (tappable) {
+		// one tap runs the scripts, so leaving takes two
+		leave.numberOfTapsRequired = 2;
+		UITapGestureRecognizer *run = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(scriptTapped)];
+		[run requireGestureRecognizerToFail:leave];
+		[self.view addGestureRecognizer:run];
+	}
 	[self watchShakes];
 
 	// redraw at the start of every minute, a still picture lets the display idle
@@ -465,30 +472,20 @@ static UIImage *agaWallpaper(void) {
 
 #pragma mark Leaving
 
-// without a working accelerometer a double tap must still get out
-- (void)allowTaps {
-	if (_leave || _stopped) return;
-	AGAError(@"no accelerometer readings, a double tap leaves the AOD");
-	_leave = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)];
-	_leave.numberOfTapsRequired = 2;
-	[self.view addGestureRecognizer:_leave];
+// beside the popup, a tap only closes it
+- (void)screenTapped {
+	if (_ask) [self cancelAsk];
+	else [self tapped];
 }
 
 - (void)watchShakes {
 	_motion = [CMMotionManager new];
-	if (!_motion.accelerometerAvailable) {
-		[self allowTaps];
-		return;
-	}
+	if (!_motion.accelerometerAvailable) return;
 	__weak __typeof__(self) weakSelf = self;
 	_motion.accelerometerUpdateInterval = 1.0 / 30;
 	[_motion startAccelerometerUpdatesToQueue:NSOperationQueue.mainQueue withHandler:^(CMAccelerometerData *data, NSError *error) {
 		if (data) [weakSelf moved:data.acceleration];
 	}];
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-		__typeof__(self) strongSelf = weakSelf;
-		if (strongSelf && !strongSelf->_motion.accelerometerData) [strongSelf allowTaps];
-	});
 }
 
 // three hard jolts within 1.5 s count as a shake, walking stays well below
