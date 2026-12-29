@@ -876,7 +876,8 @@ static void agaWatch(void) {
 	if (now - agaLastActivity < agaIdleDelay()) return;
 	// one attempt per delay, whether or not it works
 	agaLastActivity = now;
-	if (agaPowerDown.view.window || [UIApplication.sharedApplication _accessibilityFrontMostApplication] || agaCameraVisible(agaCoverSheet())) return;
+	// an app left open under the lock screen still counts as frontmost, so that is not checked
+	if (agaPowerDown.view.window || agaCameraVisible(agaCoverSheet())) return;
 	AGALog(@"lock screen idle for %.0f s, going back to the AOD", agaIdleDelay());
 	agaShow();
 }

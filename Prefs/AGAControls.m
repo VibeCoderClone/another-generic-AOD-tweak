@@ -119,7 +119,7 @@ UIButton *AGAButton(UIView *parent, CGRect frame, NSString *title, NSString *ico
 - (BOOL)moveBy:(CGPoint)move {
 	double before = _raw;
 	_raw = [self clamped:_raw - (_vertical ? move.y : move.x) / 5 * _step];
-	double value = round(_raw / _step) * _step;
+	double value = _raw;
 	if (value != _value) {
 		_value = value;
 		[self setNeedsDisplay];
@@ -127,20 +127,27 @@ UIButton *AGAButton(UIView *parent, CGRect frame, NSString *title, NSString *ico
 	}
 	return _raw != before;
 }
+- (void)snap {
+	double value = [self clamped:round(_raw / _step) * _step];
+	if (value != _value) {
+		self.value = value;
+		if (self.changed) self.changed(value);
+	}
+	if (self.ended) self.ended();
+}
 - (void)dragged:(UIPanGestureRecognizer *)pan {
 	CGPoint move = [pan translationInView:self];
 	[pan setTranslation:CGPointZero inView:self];
 	[self moveBy:move];
-	if (pan.state == UIGestureRecognizerStateCancelled && self.ended) self.ended();
+	if (pan.state == UIGestureRecognizerStateCancelled) [self snap];
 	if (pan.state != UIGestureRecognizerStateEnded) return;
 	if (!_momentum) _momentum = [AGAMomentum new];
 	CGPoint velocity = [pan velocityInView:self];
 	__weak __typeof__(self) weakSelf = self;
-	void (^ended)(void) = self.ended;
 	// along the ruler only, so a sideways flick can't keep it running
 	[_momentum start:_vertical ? CGPointMake(0, velocity.y) : CGPointMake(velocity.x, 0)
 		step:^BOOL(CGPoint step) { return [weakSelf moveBy:step]; }
-		done:^{ if (ended) ended(); }];
+		done:^{ [weakSelf snap]; }];
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
 	[super touchesBegan:touches withEvent:event];
@@ -160,7 +167,7 @@ UIButton *AGAButton(UIView *parent, CGRect frame, NSString *title, NSString *ico
 		if (at < 0 || at > length) continue;
 		BOOL major = ((long long)index % 5) == 0;
 		// the fade at the start only appears once there is something behind it
-		CGFloat fade = MIN(1, (at > middle || _value > 5 ? MIN(at, length - at) : length - at) / 80);
+		CGFloat fade = MIN(1, (at > middle || _min < 0 || _value > 5 ? MIN(at, length - at) : length - at) / 80);
 		[[UIColor colorWithWhite:0.65 alpha:MAX(0, fade) * (major ? 1 : 0.6)] setFill];
 		CGFloat tall = major ? 1 : 0.5;
 		if (_vertical) UIRectFillUsingBlendMode(CGRectMake(size.width * 0.15, at, size.width * 0.7, 1), kCGBlendModeNormal);

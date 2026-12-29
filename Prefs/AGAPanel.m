@@ -138,7 +138,7 @@
 
 - (void)put:(NSString *)key number:(double)value {
 	NSMutableDictionary *element = _canvas.selected;
-	if (!element) return;
+	if (!element || !isfinite(value)) return;
 	if ([@[@"x", @"y", @"w", @"h"] containsObject:key]) {
 		CGRect frame = [_canvas frameOf:element];
 		if ([key isEqual:@"x"]) frame.origin.x = value;
@@ -271,8 +271,8 @@
 	AGACanvas *canvas = _canvas;
 	if (AGAIsPlainNull(canvas.selected)) {
 		AGAText(_page, CGRectMake(16, 24, 358, 28), @"Null", 20, UIColor.whiteColor);
-		[self ruler:CGRectMake(16, 80, 358, 90) key:@"w" format:@"Width %.0f px" min:10 max:2000 step:1];
-		[self ruler:CGRectMake(16, 220, 358, 90) key:@"h" format:@"Height %.0f px" min:10 max:2000 step:1];
+		[self ruler:CGRectMake(16, 80, 358, 90) key:@"w" format:@"Width %.0f px" min:1 max:20000 step:1];
+		[self ruler:CGRectMake(16, 220, 358, 90) key:@"h" format:@"Height %.0f px" min:1 max:20000 step:1];
 		return;
 	}
 	[self round:CGRectMake(16, 16, 44, 44) icon:@"speed" on:NO tap:^{ [weakSelf show:@"speed"]; }];
@@ -417,7 +417,7 @@
 		back:[_canvas.selected[@"type"] isEqual:@"shape"] ? @"select" : @"text" colorKey:[_group stringByAppendingString:@"Color"]];
 	[self column:@[@"stroke", @"outline", @"border"] keys:key];
 	// one box is the border, two boxes the outline
-	[self ruler:CGRectMake(84, 148, 290, 144) key:key format:@"%.1f px" min:0 max:40 step:0.1];
+	[self ruler:CGRectMake(84, 148, 290, 144) key:key format:@"%.1f px" min:0 max:INFINITY step:0.1];
 	[self sides:[_group stringByAppendingString:@"Inner"]];
 }
 
@@ -427,13 +427,13 @@
 	[self header:title about:@"Background behind the element. Tap A to change its color." back:@"text" colorKey:@"bgColor"];
 	[self column:@[@"padding", @"offset", @"radius"] keys:[_group isEqual:@"offset"] ? @"bgX" : [_group isEqual:@"radius"] ? @"bgRadius" : @"padding"];
 	if ([_group isEqual:@"padding"]) {
-		[self ruler:CGRectMake(84, 148, 290, 144) key:@"padding" format:@"%.1f px" min:0 max:100 step:0.1];
+		[self ruler:CGRectMake(84, 148, 290, 144) key:@"padding" format:@"%.1f px" min:0 max:INFINITY step:0.1];
 		[self sides:@"bgInner"];
 	} else if ([_group isEqual:@"offset"]) {
-		[self ruler:CGRectMake(84, 134, 290, 100) key:@"bgX" format:@"X %.1f px" min:-200 max:200 step:0.1];
-		[self ruler:CGRectMake(84, 262, 290, 90) key:@"bgY" format:@"Y %.1f px" min:-200 max:200 step:0.1];
+		[self ruler:CGRectMake(84, 134, 290, 100) key:@"bgX" format:@"X %.1f px" min:-INFINITY max:INFINITY step:0.1];
+		[self ruler:CGRectMake(84, 262, 290, 90) key:@"bgY" format:@"Y %.1f px" min:-INFINITY max:INFINITY step:0.1];
 	} else {
-		[self ruler:CGRectMake(84, 148, 290, 144) key:@"bgRadius" format:@"%.1f px" min:0 max:200 step:0.1];
+		[self ruler:CGRectMake(84, 148, 290, 144) key:@"bgRadius" format:@"%.1f px" min:0 max:INFINITY step:0.1];
 		__weak __typeof__(self) weakSelf = self;
 		NSArray *corners = @[@"c-tl", @"c-tr", @"c-bl", @"c-br"];
 		NSUInteger mask = _canvas.selected[@"bgCorners"] ? [_canvas.selected[@"bgCorners"] unsignedIntegerValue] : 15;
@@ -876,9 +876,9 @@
 		};
 		pad.ended = ^{ [weakSelf.canvas save]; };
 	} else if ([_group isEqual:@"size"]) {
-		[self ruler:CGRectMake(80, 76, 298, 62) key:@"w" format:@"Width %.0f px" min:10 max:4000 step:1];
-		[self ruler:CGRectMake(80, 176, 298, 62) key:@"h" format:@"Height %.0f px" min:10 max:4000 step:1];
-		[self ruler:CGRectMake(80, 276, 298, 62) key:@"scale" format:@"Scale %.0f%%" min:5 max:1000 step:1];
+		[self ruler:CGRectMake(80, 76, 298, 62) key:@"w" format:@"Width %.0f px" min:1 max:20000 step:1];
+		[self ruler:CGRectMake(80, 176, 298, 62) key:@"h" format:@"Height %.0f px" min:1 max:20000 step:1];
+		[self ruler:CGRectMake(80, 276, 298, 62) key:@"scale" format:@"Scale %.0f%%" min:1 max:INFINITY step:1];
 	} else if ([_group isEqual:@"rotate"]) {
 		UILabel *label = AGAText(_page, CGRectMake(80, 90, 298, 50), [NSString stringWithFormat:@"%.0f\u00b0", [self number:@"rot"]], 36, UIColor.whiteColor);
 		AGADial *dial = [[AGADial alloc] initWithFrame:CGRectMake(72, 150, 312, 180)];
@@ -890,7 +890,7 @@
 		dial.ended = ^{ [weakSelf.canvas save]; };
 		[_page addSubview:dial];
 	} else {
-		[self ruler:CGRectMake(80, 160, 298, 64) key:@"skewX" format:@"X %.0f\u00b0" min:-75 max:75 step:1];
+		[self ruler:CGRectMake(80, 160, 298, 64) key:@"skewX" format:@"X %.0f\u00b0" min:-INFINITY max:INFINITY step:1];
 	}
 }
 
