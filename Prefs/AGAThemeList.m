@@ -90,10 +90,10 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 	for (NSDictionary *element in elements) {
 		if (![element isKindOfClass:NSDictionary.class] || !needs[element[@"type"]]) return @"Unknown element type.";
 		for (NSString *key in @[@"x", @"y", @"w", @"h"]) {
-			if (!AGASaneNumber(element[key], 10000)) return @"An element has no position.";
+			if (!AGASaneNumber(element[key], 1e15)) return @"An element has no position.";
 		}
 		for (NSString *key in @[@"alpha", @"rot", @"radius", @"line", @"font", @"zoom", @"panX", @"panY", @"speed", @"hidden", @"locked", @"vector", @"closed", @"clip", @"matte", @"stencil", @"volume"]) {
-			if (element[key] && !AGASaneNumber(element[key], 10000)) return @"An element has a bad setting.";
+			if (element[key] && !AGASaneNumber(element[key], 1e15)) return @"An element has a bad setting.";
 		}
 		if (element[@"color"] && !AGASaneNumber(element[@"color"], 0xffffff)) return @"An element has a bad color.";
 		for (NSString *key in @[@"shape", @"media", @"kind", @"uid", @"maskID", @"group", @"track"]) {
@@ -101,10 +101,10 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 		}
 		// the canvas reads these without checking their types again
 		for (NSString *key in @[@"z", @"scale", @"skewX", @"strokeWidth", @"borderWidth", @"outlineWidth", @"padding", @"bgX", @"bgY", @"bgRadius", @"fillAlpha", @"bg", @"bgCorners", @"bgInner", @"strokeInner", @"borderInner", @"outlineInner", @"exclude"]) {
-			if (element[key] && !AGASaneNumber(element[key], 10000)) return @"An element has a bad setting.";
+			if (element[key] && !AGASaneNumber(element[key], 1e15)) return @"An element has a bad setting.";
 		}
 		for (NSString *key in @[@"start", @"duration"]) {
-			if (element[key] && !AGASaneNumber(element[key], 1000000)) return @"An element has bad timing.";
+			if (element[key] && !AGASaneNumber(element[key], 1e15)) return @"An element has bad timing.";
 		}
 		for (NSString *key in @[@"bgColor", @"strokeColor", @"borderColor", @"outlineColor"]) {
 			if (element[key] && !AGASaneNumber(element[key], 0xffffff)) return @"An element has a bad color.";
@@ -114,7 +114,7 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 		}
 		if (element[@"fillImage"] && ![element[@"fillImage"] isKindOfClass:NSData.class]) return @"An element is damaged.";
 		if (element[@"grad"] && !AGASaneNumbers(element[@"grad"], 2, 0xffffff)) return @"A gradient is damaged.";
-		if (element[@"gradPoints"] && !AGASaneNumbers(element[@"gradPoints"], 4, 10000)) return @"A gradient is damaged.";
+		if (element[@"gradPoints"] && !AGASaneNumbers(element[@"gradPoints"], 4, 1e15)) return @"A gradient is damaged.";
 		// keyframes: property name -> list of [time, value]
 		id keys = element[@"keys"] ?: @{};
 		if (![keys isKindOfClass:NSDictionary.class]) return @"An animation is damaged.";
@@ -381,40 +381,6 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 
 #pragma mark - Preview
 
-#pragma mark - Peek
-
-// the large preview that pops up while a theme is held
-@interface AGAPeek : UIViewController
-- (instancetype)initWithTheme:(NSDictionary *)data;
-@end
-
-@implementation AGAPeek {
-	AGACanvas *_canvas;
-}
-- (instancetype)initWithTheme:(NSDictionary *)data {
-	if ((self = [super init])) {
-		CGSize screen = AGACanvasSize(data, UIScreen.mainScreen.bounds.size);
-		CGFloat fit = MIN(1, MIN(UIScreen.mainScreen.bounds.size.width / screen.width, UIScreen.mainScreen.bounds.size.height / screen.height));
-		screen = CGSizeMake(screen.width * fit, screen.height * fit);
-		self.preferredContentSize = CGSizeMake(screen.width * 0.7, screen.height * 0.7);
-		_canvas = [[AGACanvas alloc] initWithFrame:(CGRect){CGPointZero, AGACanvasSize(data, UIScreen.mainScreen.bounds.size)} theme:data];
-		_canvas.userInteractionEnabled = NO;
-	}
-	return self;
-}
-- (void)viewDidLoad {
-	[super viewDidLoad];
-	self.view.backgroundColor = UIColor.blackColor;
-	[self.view addSubview:_canvas];
-}
-- (void)viewDidLayoutSubviews {
-	[super viewDidLayoutSubviews];
-	CGSize area = self.view.bounds.size;
-	CGFloat scale = MIN(area.width / _canvas.bounds.size.width, area.height / _canvas.bounds.size.height);
-	_canvas.transform = CGAffineTransformMakeScale(scale, scale);
-	_canvas.center = CGPointMake(area.width / 2, area.height / 2);
-}
-@end
 
 #pragma mark - Cell
 
@@ -611,10 +577,7 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 	NSDictionary *theme = AGAThemes()[path.row];
 	__weak __typeof__(self) weakSelf = self;
 	__weak UITableView *weakTable = table;
-	UIContextMenuContentPreviewProvider peek = AGAThemeError(theme) ? nil : ^UIViewController *{
-		return [[AGAPeek alloc] initWithTheme:theme[@"data"]];
-	};
-	return [UIContextMenuConfiguration configurationWithIdentifier:theme[@"id"] previewProvider:peek actionProvider:^(NSArray<UIMenuElement *> *suggested) {
+	return [UIContextMenuConfiguration configurationWithIdentifier:theme[@"id"] previewProvider:nil actionProvider:^(NSArray<UIMenuElement *> *suggested) {
 		NSMutableArray *actions = [NSMutableArray array];
 		if (!AGAThemeError(theme)) {
 			[actions addObject:[UIAction actionWithTitle:@"Apply" image:AGAMenuIcon(@"check") identifier:nil handler:^(UIAction *action) { [weakSelf apply:theme]; }]];
@@ -627,18 +590,6 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 		remove.attributes = UIMenuElementAttributesDestructive;
 		[actions addObject:remove];
 		return [UIMenu menuWithChildren:actions];
-	}];
-}
-// tapping the preview opens the theme
-- (void)tableView:(UITableView *)table willPerformPreviewActionForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionCommitAnimating>)animator {
-	NSString *identifier = (NSString *)configuration.identifier;
-	__weak __typeof__(self) weakSelf = self;
-	[animator addCompletion:^{
-		for (NSDictionary *theme in AGAThemes()) {
-			if (![theme[@"id"] isEqual:identifier]) continue;
-			[weakSelf open:theme];
-			break;
-		}
 	}];
 }
 // swipe a theme to edit, export or delete it

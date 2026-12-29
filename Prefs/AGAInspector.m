@@ -79,16 +79,16 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		[groups addObject:@[@"Canvas", @[AGAAction(@"Reset clock and date", @"reset")]]];
 	} else if (AGAIsPlainNull(element)) {
 		self.title = AGAName(element);
-		[groups addObject:@[@"Size", @[AGANumber(@"Width", @"w", 1, 20000, 1), AGANumber(@"Height", @"h", 1, 20000, 1)]]];
+		[groups addObject:@[@"Size", @[AGANumber(@"Width", @"w", 1, 1e15, 1), AGANumber(@"Height", @"h", 1, 1e15, 1)]]];
 		[groups addObject:@[@"Order", @[AGAAction(@"Bring forward", @"up"), AGAAction(@"Send backward", @"down"), AGAAction(@"Duplicate", @"copy"), AGAAction(@"Delete", @"delete")]]];
 	} else {
 		self.title = AGAName(element);
-		[groups addObject:@[@"Position", @[AGANumber(@"X", @"x", -1e9, 1e9, 1), AGANumber(@"Y", @"y", -1e9, 1e9, 1)]]];
-		if (label) [groups addObject:@[@"Size", @[AGANumber(@"Font size", @"font", 1, 20000, 1)]]];
-		else [groups addObject:@[@"Size", @[AGANumber(@"Width", @"w", 1, 20000, 1), AGANumber(@"Height", @"h", 1, 20000, 1)]]];
-		NSMutableArray *look = [NSMutableArray arrayWithArray:@[@{@"title": @"Hide element", @"toggle": @"hidden"}, @{@"title": @"Lock element", @"toggle": @"locked"}, AGANumber(@"Opacity %", @"alpha", 0, 100, 5), AGANumber(@"Rotation °", @"rot", -1e9, 1e9, 5)]];
+		[groups addObject:@[@"Position", @[AGANumber(@"X", @"x", -1e15, 1e15, 1), AGANumber(@"Y", @"y", -1e15, 1e15, 1)]]];
+		if (label) [groups addObject:@[@"Size", @[AGANumber(@"Font size", @"font", 1, 1e15, 1)]]];
+		else [groups addObject:@[@"Size", @[AGANumber(@"Width", @"w", 1, 1e15, 1), AGANumber(@"Height", @"h", 1, 1e15, 1)]]];
+		NSMutableArray *look = [NSMutableArray arrayWithArray:@[@{@"title": @"Hide element", @"toggle": @"hidden"}, @{@"title": @"Lock element", @"toggle": @"locked"}, AGANumber(@"Opacity %", @"alpha", 0, 100, 5), AGANumber(@"Rotation °", @"rot", -1e15, 1e15, 5)]];
 		BOOL round = [element[@"shape"] isEqual:@"circle"] || [element[@"shape"] isEqual:@"star"];
-		if (([type isEqual:@"shape"] && !round) || [type isEqual:@"picture"]) [look addObject:AGANumber(@"Corner radius", @"radius", 0, 20000, 2)];
+		if (([type isEqual:@"shape"] && !round) || [type isEqual:@"picture"]) [look addObject:AGANumber(@"Corner radius", @"radius", 0, 1e15, 2)];
 		[groups addObject:@[@"Appearance", look]];
 		if (![type isEqual:@"picture"]) {
 			NSMutableArray *colors = [NSMutableArray array];
@@ -97,12 +97,12 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 			for (NSUInteger i = 0; i < names.count; i++) [colors addObject:@{@"title": names[i], @"color": values[i]}];
 			[groups addObject:@[@"Color", colors]];
 		}
-		if ([type isEqual:@"text"]) [groups addObject:@[@"Text", @[AGAAction(@"Edit text", @"text"), AGANumber(@"Font size", @"font", 1, 20000, 1)]]];
-		if ([type isEqual:@"pen"]) [groups addObject:@[@"Stroke", @[AGANumber(@"Line width", @"line", 1, 20000, 1)]]];
+		if ([type isEqual:@"text"]) [groups addObject:@[@"Text", @[AGAAction(@"Edit text", @"text"), AGANumber(@"Font size", @"font", 1, 1e15, 1)]]];
+		if ([type isEqual:@"pen"]) [groups addObject:@[@"Stroke", @[AGANumber(@"Line width", @"line", 1, 1e15, 1)]]];
 		if ([type isEqual:@"picture"]) {
-			[groups addObject:@[@"Zoom inside frame", @[AGANumber(@"Zoom %", @"zoom", 100, 1e9, 10), AGANumber(@"Offset X", @"panX", -1e9, 1e9, 5), AGANumber(@"Offset Y", @"panY", -1e9, 1e9, 5)]]];
+			[groups addObject:@[@"Zoom inside frame", @[AGANumber(@"Zoom %", @"zoom", 1, 1e15, 10), AGANumber(@"Offset X", @"panX", -1e15, 1e15, 5), AGANumber(@"Offset Y", @"panY", -1e15, 1e15, 5)]]];
 			if (element[@"media"]) {
-				NSMutableArray *playback = [NSMutableArray arrayWithObject:AGANumber(@"Speed %", @"speed", 25, 200, 25)];
+				NSMutableArray *playback = [NSMutableArray arrayWithObject:AGANumber(@"Speed %", @"speed", 1, 1e15, 25)];
 				if ([element[@"kind"] isEqual:@"video"]) [playback addObject:@{@"title": @"Volume", @"slider": @"volume"}];
 				[groups addObject:@[@"Playback", playback]];
 			}
@@ -203,12 +203,18 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		// heard while dragging, saved on release, because saving rebuilds this table
 		[slider addAction:[UIAction actionWithHandler:^(UIAction *action) {
 			UISlider *sender = (UISlider *)action.sender;
-			element[key] = @(lroundf(sender.value));
+			element[key] = @(sender.value);
 			weakCell.textLabel.text = [NSString stringWithFormat:@"%@ %ld%%", title, lroundf(sender.value)];
 			[canvas setNeedsDisplay];
 			if (!sender.isTracking) [canvas save];
 		}] forControlEvents:UIControlEventValueChanged];
-		[slider addAction:[UIAction actionWithHandler:^(UIAction *action) { [canvas save]; }] forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+		[slider addAction:[UIAction actionWithHandler:^(UIAction *action) {
+			UISlider *sender = (UISlider *)action.sender;
+			// free while dragging, whole number once let go
+			[sender setValue:roundf(sender.value) animated:YES];
+			element[key] = @(lroundf(sender.value));
+			[canvas save];
+		}] forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
 	} else if (row[@"detail"]) {
 		cell.detailTextLabel.text = row[@"detail"];
 		cell.textLabel.textColor = UIColor.secondaryLabelColor;

@@ -2,39 +2,116 @@
 #import "AGAControls.h"
 #import "AGADesignIcons.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
+#import <AVFoundation/AVFoundation.h>
 
 #define AGA_SECOND 39.0
 
 @interface AGAClip : UIView
 @property (nonatomic, strong) NSMutableDictionary *element;
+// these slide along so they stay in view
+@property (nonatomic, strong) UIImageView *icon;
+@property (nonatomic, strong) UILabel *label;
+@property (nonatomic, strong) UIView *wave;
 @end
 @implementation AGAClip
 @end
 
-// the design's wave: white, with the icon and name showing through in the clip's colour
+// min, max and RMS for every point of timeline, read once per file in the background
+static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
+	static NSCache *cache;
+	static dispatch_queue_t queue;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		cache = [NSCache new];
+		queue = dispatch_queue_create("aga.peaks", DISPATCH_QUEUE_SERIAL);
+	});
+	NSData *known = [cache objectForKey:media];
+	if (known) {
+		done(known);
+		return;
+	}
+	dispatch_async(queue, ^{
+		NSData *ready = [cache objectForKey:media];
+		if (ready) {
+			dispatch_async(dispatch_get_main_queue(), ^{ done(ready); });
+			return;
+		}
+		AVURLAsset *asset = [AVURLAsset assetWithURL:[NSURL fileURLWithPath:[AGA_MEDIA_DIR stringByAppendingPathComponent:media]]];
+		NSArray *tracks = [asset tracksWithMediaType:AVMediaTypeAudio];
+		if (!tracks.count) return;
+		AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
+		AVAssetReaderAudioMixOutput *output = [AVAssetReaderAudioMixOutput assetReaderAudioMixOutputWithAudioTracks:tracks audioSettings:@{
+			AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @8000, AVNumberOfChannelsKey: @1,
+			AVLinearPCMBitDepthKey: @16, AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO, AVLinearPCMIsNonInterleaved: @NO}];
+		if (!reader || ![reader canAddOutput:output]) return;
+		[reader addOutput:output];
+		if (![reader startReading]) return;
+		NSMutableData *peaks = [NSMutableData data];
+		float low = 0, high = 0;
+		double sum = 0;
+		long long sample = 0, column = 0, count = 0;
+		CMSampleBufferRef buffer;
+		while ((buffer = [output copyNextSampleBuffer])) {
+			CMBlockBufferRef block = CMSampleBufferGetDataBuffer(buffer);
+			size_t bytes = block ? CMBlockBufferGetDataLength(block) : 0;
+			NSMutableData *pcm = [NSMutableData dataWithLength:bytes];
+			if (bytes && CMBlockBufferCopyDataBytes(block, 0, bytes, pcm.mutableBytes) == kCMBlockBufferNoErr) {
+				const int16_t *values = (const int16_t *)pcm.bytes;
+				for (size_t i = 0; i < bytes / 2; i++, sample++) {
+					long long at = sample * (long long)AGA_SECOND / 8000;
+					if (at != column && count) {
+						float triple[3] = {low, high, (float)sqrt(sum / count)};
+						[peaks appendBytes:triple length:sizeof(triple)];
+						low = high = 0;
+						sum = 0;
+						count = 0;
+						column = at;
+					}
+					float v = values[i] / 32768.0f;
+					low = MIN(low, v);
+					high = MAX(high, v);
+					sum += v * v;
+					count++;
+				}
+			}
+			CFRelease(buffer);
+		}
+		if (!peaks.length) return;
+		[cache setObject:peaks forKey:media];
+		dispatch_async(dispatch_get_main_queue(), ^{ done(peaks); });
+	});
+}
+
+// an Audacity style waveform, only as wide as the part of the clip on screen
 @interface AGAWave : UIView
-@property (nonatomic, copy) NSString *name;
-@property (nonatomic, strong) UIColor *ink;
+@property (nonatomic, strong) NSData *peaks;
+// how far into the clip this view starts, and the playback speed in percent
+@property (nonatomic) CGFloat offset, speed;
 @end
 @implementation AGAWave
 - (void)drawRect:(CGRect)rect {
-	static const int swing[] = {12, 12, 9, 8, 10, 11, 7, 6, 9, 11, 8, 5, 12, 7, 10, 4, 9, 11, 6, 8};
-	CGFloat width = self.bounds.size.width, step = 17.9;
-	UIBezierPath *wave = [UIBezierPath bezierPath];
-	[wave moveToPoint:CGPointMake(0, 18)];
-	int count = (int)ceil(width / step);
-	for (int i = 0; i < count; i++) [wave addQuadCurveToPoint:CGPointMake((i + 1) * step, 18) controlPoint:CGPointMake((i + 0.5) * step, 18 - swing[i % 20] * 2)];
-	for (int i = count - 1; i >= 0; i--) [wave addQuadCurveToPoint:CGPointMake(i * step, 18) controlPoint:CGPointMake((i + 0.5) * step, 18 + swing[i % 20] * 2)];
-	[wave closePath];
-	UIImage *icon = AGADesignIcon(@"tab-audio", 16, UIColor.whiteColor, 2);
-	NSDictionary *style = @{NSFontAttributeName: AGAFont(13), NSForegroundColorAttributeName: UIColor.whiteColor};
-	[icon drawAtPoint:CGPointMake(10, 10)];
-	[self.name drawAtPoint:CGPointMake(40, 9) withAttributes:style];
-	[UIColor.whiteColor setFill];
-	[wave fill];
-	[wave addClip];
-	[AGADesignIcon(@"tab-audio", 16, self.ink, 2) drawAtPoint:CGPointMake(10, 10)];
-	[self.name drawAtPoint:CGPointMake(40, 9) withAttributes:@{NSFontAttributeName: AGAFont(13), NSForegroundColorAttributeName: self.ink}];
+	CGFloat width = self.bounds.size.width, middle = self.bounds.size.height / 2, tall = middle - 2;
+	[[UIColor colorWithWhite:1 alpha:0.4] setFill];
+	UIRectFillUsingBlendMode(CGRectMake(0, middle, width, 1), kCGBlendModeNormal);
+	const float *values = (const float *)self.peaks.bytes;
+	long long count = self.peaks.length / (3 * sizeof(float));
+	if (!count) return;
+	double rate = self.speed > 0 ? self.speed / 100 : 1;
+	for (CGFloat x = 0; x < width; x++) {
+		long long from = (long long)((self.offset + x) * rate), to = MAX(from + 1, (long long)((self.offset + x + 1) * rate));
+		float low = 0, high = 0, rms = 0;
+		// a short sound loops, as it does in playback
+		for (long long i = from; i < to && i < from + 16; i++) {
+			const float *triple = values + (i % count) * 3;
+			low = MIN(low, triple[0]);
+			high = MAX(high, triple[1]);
+			rms = MAX(rms, triple[2]);
+		}
+		[[UIColor colorWithWhite:1 alpha:0.55] setFill];
+		UIRectFillUsingBlendMode(CGRectMake(x, middle - high * tall, 1, MAX(1, (high - low) * tall)), kCGBlendModeNormal);
+		[UIColor.whiteColor setFill];
+		UIRectFill(CGRectMake(x, middle - rms * tall, 1, rms * tall * 2));
+	}
 }
 @end
 
@@ -192,6 +269,8 @@
 		[clip addSubview:icon];
 		NSString *name = element[@"name"] ?: element[@"text"] ?: @{@"picture": @"Photo"}[type] ?: type.capitalizedString;
 		UILabel *label = AGAText(clip, CGRectMake(40, 8, 160, 20), name, 13, UIColor.whiteColor);
+		clip.icon = icon;
+		clip.label = label;
 		label.textAlignment = NSTextAlignmentLeft;
 		label.numberOfLines = 1;
 		clip.accessibilityLabel = name;
@@ -199,15 +278,18 @@
 		[clip addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)]];
 		[clip addGestureRecognizer:[[AGAHold alloc] initWithTarget:self action:@selector(dragged:)]];
 		if ([type isEqual:@"audio"]) {
-			[icon removeFromSuperview];
-			[label removeFromSuperview];
-			// longer than any clip on screen, the clip cuts it off
-			AGAWave *wave = [[AGAWave alloc] initWithFrame:CGRectMake(0, 0, 1200, 36)];
+			AGAWave *wave = [AGAWave new];
 			wave.opaque = NO;
 			wave.userInteractionEnabled = NO;
-			wave.name = name;
-			wave.ink = clip.backgroundColor;
-			[clip addSubview:wave];
+			wave.contentMode = UIViewContentModeRedraw;
+			clip.wave = wave;
+			// behind the icon and name
+			[clip insertSubview:wave atIndex:0];
+			__weak AGAWave *weakWave = wave;
+			if ([element[@"media"] length]) AGAPeaks(element[@"media"], ^(NSData *peaks) {
+				weakWave.peaks = peaks;
+				[weakWave setNeedsDisplay];
+			});
 		}
 		// a gem for every keyframe
 		NSMutableSet *times = [NSMutableSet set];
@@ -255,6 +337,19 @@
 		// nothing is drawn past the end
 		length = MAX(0, MIN(length, (_canvas.length - start) * AGA_SECOND));
 		clip.frame = CGRectMake(x, 6 + row * 44.0 - _scroll, length, 36);
+		// icon and name follow the left edge of the screen while the clip is under it
+		CGFloat name = MIN(160, ceil(clip.label.intrinsicContentSize.width));
+		CGFloat shift = MAX(0, MIN(-x, length - name - 50));
+		clip.icon.frame = CGRectMake(10 + shift, 10, 16, 16);
+		clip.label.frame = CGRectMake(40 + shift, 8, name, 20);
+		if (clip.wave) {
+			AGAWave *wave = (AGAWave *)clip.wave;
+			CGFloat from = MAX(0, -x), to = MIN(length, width - x);
+			wave.frame = CGRectMake(from, 0, MAX(0, to - from), 36);
+			wave.offset = from;
+			wave.speed = [_canvas value:@"speed" of:clip.element];
+			[wave setNeedsDisplay];
+		}
 	}
 	_count = tracks.count;
 	_end.frame = CGRectMake(origin + _canvas.length * AGA_SECOND, 68, 2, MAX(0, self.bounds.size.height - 68));

@@ -692,6 +692,15 @@ static void agaTapped(NSString *reason) {
 	});
 }
 
+// the screen is held on after leaving the AOD, until it is time to go back
+static BOOL agaHolding;
+static void agaRelease(void) {
+	if (!agaHolding) return;
+	agaHolding = NO;
+	agaKeepAwake(NO);
+	agaRebuildIdleTimer();
+}
+
 static void agaHide(NSString *reason) {
 	if (!agaWindow) return;
 	// never leave the display blanked behind us
@@ -717,6 +726,12 @@ static void agaHide(NSString *reason) {
 	agaRestoreAssistiveTouch();
 	// agaWindow is nil now, so this brings the normal Auto-Lock countdown back
 	if (screenOn) agaRebuildIdleTimer();
+	agaHolding = NO;
+	// iOS turns a lock screen off sooner than "Return to AOD after", so hold it on until then
+	if (enabled && ([reason isEqualToString:@"tap"] || [reason isEqualToString:@"sleep button"]) && [[%c(SBLockScreenManager) sharedInstance] isUILocked]) {
+		agaKeepAwake(YES);
+		agaHolding = YES;
+	}
 	AGALog(@"AOD hidden, reason=%@ brightness restored to %.2f", reason, agaBrightness);
 }
 
@@ -794,6 +809,7 @@ static BOOL agaShow(void) {
 		agaLowPower(YES);
 	}
 	agaKeepAwake(YES);
+	agaHolding = NO;
 	// last, so it also covers links created while the window was set up
 	// both work on any screen. 60 is off, except that Lower Hz goes to 120 on ProMotion
 	NSNumber *hz = agaPref(@"lowerHz"), *fps = agaPref(@"lowerFps");
@@ -871,11 +887,13 @@ static void agaWatch(void) {
 	// the countdown only runs on a lit lock screen
 	if (!enabled || ![[%c(SBLockScreenManager) sharedInstance] isUILocked] || agaScreenBlanked()) {
 		agaLastActivity = now;
+		agaRelease();
 		return;
 	}
 	if (now - agaLastActivity < agaIdleDelay()) return;
 	// one attempt per delay, whether or not it works
 	agaLastActivity = now;
+	agaRelease();
 	// an app left open under the lock screen still counts as frontmost, so that is not checked
 	if (agaPowerDown.view.window || agaCameraVisible(agaCoverSheet())) return;
 	AGALog(@"lock screen idle for %.0f s, going back to the AOD", agaIdleDelay());

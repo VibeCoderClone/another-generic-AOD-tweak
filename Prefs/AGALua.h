@@ -5,18 +5,18 @@
 #define AGA_PROPERTIES(P) \
 	P(X_POS, "x", -1e9, 1e9) \
 	P(Y_POS, "y", -1e9, 1e9) \
-	P(WIDTH, "w", 1, 20000) \
-	P(HEIGHT, "h", 1, 20000) \
-	P(FONT_SIZE, "font", 1, 20000) \
+	P(WIDTH, "w", 1, 1e15) \
+	P(HEIGHT, "h", 1, 1e15) \
+	P(FONT_SIZE, "font", 1, 1e15) \
 	P(OPACITY, "alpha", 0, 100) \
 	P(ROTATION, "rot", -1e9, 1e9) \
-	P(CORNER_RADIUS, "radius", 0, 20000) \
+	P(CORNER_RADIUS, "radius", 0, 1e15) \
 	P(COLOR, "color", 0, 0xffffff) \
-	P(LINE_WIDTH, "line", 1, 20000) \
-	P(ZOOM, "zoom", 100, 1e9) \
+	P(LINE_WIDTH, "line", 1, 1e15) \
+	P(ZOOM, "zoom", 1, 1e15) \
 	P(OFFSET_X, "panX", -1e9, 1e9) \
 	P(OFFSET_Y, "panY", -1e9, 1e9) \
-	P(SPEED, "speed", 25, 200) \
+	P(SPEED, "speed", 1, 1e15) \
 	P(VOLUME, "volume", 0, 100) \
 	P(HIDDEN, "hidden", 0, 1) \
 	P(TEXT, "text", 0, 0) \

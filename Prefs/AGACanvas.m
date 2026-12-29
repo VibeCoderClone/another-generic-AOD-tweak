@@ -399,7 +399,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 - (BOOL)onAir:(NSDictionary *)element {
 	double start = [element[@"start"] doubleValue], duration = [element[@"duration"] doubleValue];
-	return _time >= start && (duration <= 0 || _time < start + duration);
+	// what reaches the end of the timeline stays on the last frame, or it would vanish from the AOD
+	return _time >= start && (duration <= 0 || _time < start + duration || (_time >= self.length && start + duration >= self.length - 0.001));
 }
 
 - (BOOL)timed {
@@ -682,6 +683,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	element[@"type"] = type;
 	[self setFrame:frame of:element];
 	if (_time > 0) element[@"start"] = @(_time);
+	// new elements last 5 seconds, a video keeps its own length
+	if (![element[@"kind"] isEqual:@"video"]) element[@"duration"] = @5;
 	[_elements addObject:element];
 	_selected = element;
 	[self save];

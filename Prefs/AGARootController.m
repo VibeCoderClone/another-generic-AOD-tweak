@@ -129,6 +129,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	if (!slider.isTracking) [self save:slider];
 }
 - (void)save:(UISlider *)slider {
+	if (!slider.isTracking) [slider setValue:roundf(slider.value) animated:YES];
 	AGASet(_key, @(lroundf(slider.value)));
 }
 @end

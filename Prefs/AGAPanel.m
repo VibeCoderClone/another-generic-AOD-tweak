@@ -271,8 +271,8 @@
 	AGACanvas *canvas = _canvas;
 	if (AGAIsPlainNull(canvas.selected)) {
 		AGAText(_page, CGRectMake(16, 24, 358, 28), @"Null", 20, UIColor.whiteColor);
-		[self ruler:CGRectMake(16, 80, 358, 90) key:@"w" format:@"Width %.0f px" min:1 max:20000 step:1];
-		[self ruler:CGRectMake(16, 220, 358, 90) key:@"h" format:@"Height %.0f px" min:1 max:20000 step:1];
+		[self ruler:CGRectMake(16, 80, 358, 90) key:@"w" format:@"Width %.0f px" min:1 max:INFINITY step:1];
+		[self ruler:CGRectMake(16, 220, 358, 90) key:@"h" format:@"Height %.0f px" min:1 max:INFINITY step:1];
 		return;
 	}
 	[self round:CGRectMake(16, 16, 44, 44) icon:@"speed" on:NO tap:^{ [weakSelf show:@"speed"]; }];
@@ -502,7 +502,7 @@
 	AGARuler *width = [[AGARuler alloc] initWithFrame:CGRectMake(16, 184, 44, 136)];
 	width.vertical = YES;
 	width.min = 1;
-	width.max = 40;
+	width.max = INFINITY;
 	width.value = canvas.selected ? [canvas value:@"line" of:canvas.selected] : 5;
 	width.changed = ^(double value) {
 		if (weakSelf.canvas.selected) [weakSelf put:@"line" number:value];
@@ -876,8 +876,8 @@
 		};
 		pad.ended = ^{ [weakSelf.canvas save]; };
 	} else if ([_group isEqual:@"size"]) {
-		[self ruler:CGRectMake(80, 76, 298, 62) key:@"w" format:@"Width %.0f px" min:1 max:20000 step:1];
-		[self ruler:CGRectMake(80, 176, 298, 62) key:@"h" format:@"Height %.0f px" min:1 max:20000 step:1];
+		[self ruler:CGRectMake(80, 76, 298, 62) key:@"w" format:@"Width %.0f px" min:1 max:INFINITY step:1];
+		[self ruler:CGRectMake(80, 176, 298, 62) key:@"h" format:@"Height %.0f px" min:1 max:INFINITY step:1];
 		[self ruler:CGRectMake(80, 276, 298, 62) key:@"scale" format:@"Scale %.0f%%" min:1 max:INFINITY step:1];
 	} else if ([_group isEqual:@"rotate"]) {
 		UILabel *label = AGAText(_page, CGRectMake(80, 90, 298, 50), [NSString stringWithFormat:@"%.0f\u00b0", [self number:@"rot"]], 36, UIColor.whiteColor);
