@@ -15,20 +15,29 @@ static NSUInteger agaAudioUsers;
 static AVAudioSessionCategory agaOldCategory;
 static AVAudioSessionCategoryOptions agaOldOptions;
 
-// Playback ignores the Ring/Silent switch, mixing leaves other apps' music running
-static void agaAudio(BOOL on) {
-	AVAudioSession *session = AVAudioSession.sharedInstance;
-	NSError *error = nil;
-	if (on) {
-		if (agaAudioUsers++) return;
-		agaOldCategory = session.category;
-		agaOldOptions = session.categoryOptions;
-		if (![session setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionMixWithOthers error:&error] || ![session setActive:YES error:&error]) AGAError(@"cannot start audio: %@", error);
-	} else {
-		if (!agaAudioUsers || --agaAudioUsers) return;
-		if (![session setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:&error]) AGAError(@"cannot stop audio: %@", error);
-		if (![session setCategory:agaOldCategory withOptions:agaOldOptions error:&error]) AGAError(@"cannot restore audio category: %@", error);
+// Playback ignores the Ring/Silent switch, mixing leaves other apps' music running.
+// Starting and stopping the session can block for a long time, so it happens off the main thread
+static void agaAudio(BOOL on, dispatch_block_t ready) {
+	static dispatch_queue_t queue;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ queue = dispatch_queue_create("aga.audio", DISPATCH_QUEUE_SERIAL); });
+	if (on ? agaAudioUsers++ != 0 : (!agaAudioUsers || --agaAudioUsers != 0)) {
+		if (ready) dispatch_async(queue, ^{ dispatch_async(dispatch_get_main_queue(), ready); });
+		return;
 	}
+	dispatch_async(queue, ^{
+		AVAudioSession *session = AVAudioSession.sharedInstance;
+		NSError *error = nil;
+		if (on) {
+			agaOldCategory = session.category;
+			agaOldOptions = session.categoryOptions;
+			if (![session setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionMixWithOthers error:&error] || ![session setActive:YES error:&error]) AGAError(@"cannot start audio: %@", error);
+		} else {
+			if (![session setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:&error]) AGAError(@"cannot stop audio: %@", error);
+			if (![session setCategory:agaOldCategory withOptions:agaOldOptions error:&error]) AGAError(@"cannot restore audio category: %@", error);
+		}
+		if (ready) dispatch_async(dispatch_get_main_queue(), ready);
+	});
 }
 
 #pragma mark - Paths
@@ -118,6 +127,15 @@ static id AGAMix(NSDictionary *change, CGFloat p) {
 
 // frames are downscaled and capped, because SpringBoard has little memory to spare
 static UIImage *AGAGif(NSString *path) {
+	static NSCache *cache;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		cache = [NSCache new];
+		// SpringBoard has little memory to spare
+		cache.countLimit = 4;
+	});
+	UIImage *known = [cache objectForKey:path];
+	if (known) return known;
 	CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
 	if (!source) return nil;
 	size_t count = CGImageSourceGetCount(source), step = count / 90 + 1;
@@ -135,7 +153,9 @@ static UIImage *AGAGif(NSString *path) {
 		CGImageRelease(image);
 	}
 	CFRelease(source);
-	return [UIImage animatedImageWithImages:frames duration:duration];
+	UIImage *animated = [UIImage animatedImageWithImages:frames duration:duration];
+	if (animated) [cache setObject:animated forKey:path];
+	return animated;
 }
 
 @interface AGAVideoView : UIView
@@ -257,7 +277,13 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	if ((self = [super initWithFrame:frame])) {
 		self.backgroundColor = UIColor.blackColor;
 		self.contentMode = UIViewContentModeRedraw;
-		_images = [NSCache new];
+		static NSCache *images;
+		static dispatch_once_t cached;
+		dispatch_once(&cached, ^{
+			images = [NSCache new];
+			images.countLimit = 12;
+		});
+		_images = images;
 		_views = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
 		_live = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
 		_animations = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
@@ -796,11 +822,20 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		BOOL video = NO;
 		for (NSDictionary *element in _elements) video |= [@[@"video", @"audio"] containsObject:element[@"kind"] ?: @""];
 		if (!video) return;
-		agaAudio(YES);
 	}
 	_sound = sound;
-	for (AVQueuePlayer *player in [self players]) player.muted = !sound;
-	if (!sound) agaAudio(NO);
+	if (!sound) {
+		for (AVQueuePlayer *player in [self players]) player.muted = YES;
+		agaAudio(NO, nil);
+		return;
+	}
+	// unmuted only once the session is ready, or it could cut off other apps' music
+	__weak __typeof__(self) weakSelf = self;
+	agaAudio(YES, ^{
+		__typeof__(self) strongSelf = weakSelf;
+		if (!strongSelf || !strongSelf->_sound) return;
+		for (AVQueuePlayer *player in [strongSelf players]) player.muted = NO;
+	});
 }
 
 - (void)resumeMedia {
@@ -816,7 +851,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (void)dealloc {
-	if (_sound) agaAudio(NO);
+	if (_sound) agaAudio(NO, nil);
 }
 
 // zoom and offset move the picture inside its frame

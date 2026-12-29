@@ -186,6 +186,7 @@ static void agaTapped(NSString *reason);
 
 @interface AGAAODController : UIViewController
 - (void)setCovered:(BOOL)covered;
+- (void)start;
 @end
 @implementation AGAAODController {
 	AGACanvas *_canvas;
@@ -219,7 +220,6 @@ static void agaTapped(NSString *reason);
 	_canvas.transform = CGAffineTransformMakeScale(_scale, _scale);
 	_canvas.userInteractionEnabled = NO;
 	[self.view addSubview:_canvas];
-	[_canvas resumeMedia];
 	[self loadScripts];
 	[self shift];
 	// tap to get back to the lock screen
@@ -403,6 +403,10 @@ static void agaTapped(NSString *reason);
 - (void)tapped {
 	agaTapped(@"tap");
 }
+// sound, video and the timeline, started once the first frame is on screen
+- (void)start {
+	if (!agaCovered) [_canvas resumeMedia];
+}
 - (void)setCovered:(BOOL)covered {
 	_canvas.hidden = covered;
 	_shown.hidden = covered;
@@ -483,7 +487,16 @@ static void agaKeepAwake(BOOL awake) {
 }
 
 // _PMLowPowerMode on newer systems, _CDBatterySaver on older ones
+static void agaApplyLowPower(BOOL on);
 static void agaLowPower(BOOL on) {
+	// one queue, so off can never overtake on
+	static dispatch_queue_t queue;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ queue = dispatch_queue_create("aga.power", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0)); });
+	dispatch_async(queue, ^{ agaApplyLowPower(on); });
+}
+
+static void agaApplyLowPower(BOOL on) {
 	id modern = [%c(_PMLowPowerMode) sharedInstance];
 	if ([modern respondsToSelector:@selector(setPowerMode:fromSource:)]) {
 		[modern setPowerMode:on fromSource:@"SpringBoard"];
@@ -624,13 +637,13 @@ static BOOL agaSensorWasOn;
 static CFTimeInterval agaSensorReleased; // when the sensor was last switched off
 
 // powers the sensor just long enough to get one reading
-static void agaReadProximity(void (^done)(BOOL near)) {
+static void agaReadProximity(NSTimeInterval wait, void (^done)(BOOL near)) {
 	UIDevice *device = UIDevice.currentDevice;
 	if (agaSensorUsers++ == 0) {
 		agaSensorWasOn = device.proximityMonitoringEnabled;
 		device.proximityMonitoringEnabled = YES;
 	}
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
 		// reads back NO on a device without the sensor
 		BOOL working = device.proximityMonitoringEnabled;
 		BOOL near = working && device.proximityState;
@@ -662,7 +675,7 @@ static void agaPocketCheck(void) {
 		return;
 	}
 	NSUInteger session = agaSession;
-	agaReadProximity(^(BOOL near) {
+	agaReadProximity(0.4, ^(BOOL near) {
 		if (session == agaSession) agaSetCovered(near);
 	});
 }
@@ -684,7 +697,8 @@ static void agaTapped(NSString *reason) {
 	}
 	NSUInteger session = agaSession;
 	BOOL wasCovered = agaCovered;
-	agaReadProximity(^(BOOL near) {
+	// someone is waiting on a tap, so a shorter look than the background checks
+	agaReadProximity(0.2, ^(BOOL near) {
 		if (session != agaSession) return;
 		if (near) agaSetCovered(YES);
 		else if (wasCovered) agaSetCovered(NO);
@@ -710,9 +724,10 @@ static void agaHide(NSString *reason) {
 	agaPocketTimer = nil;
 	[agaHeartbeat invalidate];
 	agaHeartbeat = nil;
-	[(AGAAODController *)agaWindow.rootViewController stop];
-	agaWindow.hidden = YES;
+	AGAWindow *old = agaWindow;
+	old.hidden = YES;
 	agaWindow = nil;
+	[(AGAAODController *)old.rootViewController stop];
 	// give the lock screen its full delay before the AOD comes back
 	agaLastActivity = CACurrentMediaTime();
 	agaSetCap(0);
@@ -723,7 +738,13 @@ static void agaHide(NSString *reason) {
 	agaKeepAwake(NO);
 	BOOL screenOn = ![reason isEqualToString:@"screen blanked"];
 	agaResumeFaceID(screenOn);
-	agaRestoreAssistiveTouch();
+	// after the lock screen is showing: these block, and so does freeing the players
+	NSUInteger session = agaSession;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		(void)old;
+		// a new AOD restores these itself when it ends
+		if (session == agaSession && !agaWindow) agaRestoreAssistiveTouch();
+	});
 	// agaWindow is nil now, so this brings the normal Auto-Lock countdown back
 	if (screenOn) agaRebuildIdleTimer();
 	agaHolding = NO;
@@ -800,28 +821,36 @@ static BOOL agaShow(void) {
 	AGALog(@"dimming %.3f -> %.3f (dim=%@)", agaBrightness, agaTarget, dim);
 	agaSetBrightness(agaTarget);
 
-	BOOL wantLowPower = [agaPref(@"lowPower") boolValue];
-	BOOL alreadyLow = NSProcessInfo.processInfo.lowPowerModeEnabled;
-	AGALog(@"low power: setting=%d alreadyOn=%d", wantLowPower, alreadyLow);
-	if (wantLowPower && !alreadyLow) {
-		// saved first, so a respring during AOD can still turn it off again
-		[[NSUserDefaults standardUserDefaults] setObject:@YES forKey:@"restoreLowPower" inDomain:nsDomainString];
-		agaLowPower(YES);
-	}
 	agaKeepAwake(YES);
 	agaHolding = NO;
-	// last, so it also covers links created while the window was set up
-	// both work on any screen. 60 is off, except that Lower Hz goes to 120 on ProMotion
-	NSNumber *hz = agaPref(@"lowerHz"), *fps = agaPref(@"lowerFps");
-	float cap = fps && fps.floatValue < 60 ? MAX(1, fps.floatValue) : 0;
-	NSInteger fastest = UIScreen.mainScreen.maximumFramesPerSecond;
-	float limit = MIN(120, MAX(1, hz ? hz.floatValue : (fastest > 60 ? 1 : 60)));
-	if (fastest > 60 || limit < 60) cap = cap > 0 ? MIN(cap, limit) : limit;
-	agaSetCap(cap);
-	agaProbeFps();
+	// everything that isn't needed for the first frame waits until it is on screen
+	NSUInteger session = agaSession;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		if (session != agaSession || !agaWindow) return;
+		[(AGAAODController *)agaWindow.rootViewController start];
 
-	agaHideAssistiveTouch();
-	agaPauseFaceID();
+		BOOL wantLowPower = [agaPref(@"lowPower") boolValue];
+		BOOL alreadyLow = NSProcessInfo.processInfo.lowPowerModeEnabled;
+		AGALog(@"low power: setting=%d alreadyOn=%d", wantLowPower, alreadyLow);
+		if (wantLowPower && !alreadyLow) {
+			// saved first, so a respring during AOD can still turn it off again
+			[[NSUserDefaults standardUserDefaults] setObject:@YES forKey:@"restoreLowPower" inDomain:nsDomainString];
+			agaLowPower(YES);
+		}
+		// last, so it also covers links created while the window was set up
+		// both work on any screen. 60 is off, except that Lower Hz goes to 120 on ProMotion
+		NSNumber *hz = agaPref(@"lowerHz"), *fps = agaPref(@"lowerFps");
+		float cap = fps && fps.floatValue < 60 ? MAX(1, fps.floatValue) : 0;
+		NSInteger fastest = UIScreen.mainScreen.maximumFramesPerSecond;
+		float limit = MIN(120, MAX(1, hz ? hz.floatValue : (fastest > 60 ? 1 : 60)));
+		if (fastest > 60 || limit < 60) cap = cap > 0 ? MIN(cap, limit) : limit;
+		agaSetCap(cap);
+		agaProbeFps();
+
+		agaHideAssistiveTouch();
+		agaPauseFaceID();
+	});
+
 	agaRebuildIdleTimer();
 	agaHeartbeat = [NSTimer scheduledTimerWithTimeInterval:10 repeats:YES block:^(NSTimer *timer) {
 		agaFakeActivity();
