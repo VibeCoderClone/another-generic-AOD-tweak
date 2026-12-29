@@ -228,8 +228,12 @@ static UIImage *agaWallpaper(void) {
 	if (!image) image = agaStoredWallpaper();
 	if (!image && drawn) {
 		__block BOOL whole = NO;
-		UIImage *picture = [[[UIGraphicsImageRenderer alloc] initWithSize:drawn.bounds.size] imageWithActions:^(UIGraphicsImageRendererContext *context) {
-			whole = [drawn drawViewHierarchyInRect:drawn.bounds afterScreenUpdates:NO];
+		// the view can be larger than the screen and off centre (parallax), so keep its place
+		CGRect screen = (CGRect){CGPointZero, UIScreen.mainScreen.bounds.size};
+		CGRect place = [drawn convertRect:drawn.bounds toView:nil];
+		if (!CGRectContainsRect(CGRectInset(place, -1, -1), screen)) place = drawn.bounds;
+		UIImage *picture = [[[UIGraphicsImageRenderer alloc] initWithSize:screen.size] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+			whole = [drawn drawViewHierarchyInRect:place afterScreenUpdates:NO];
 		}];
 		if (whole) image = picture;
 	}
@@ -249,6 +253,7 @@ static UIImage *agaWallpaper(void) {
 	UILabel *_shown;
 	BOOL _stopped;
 	UIImageView *_wallpaper;
+	NSUInteger _step; // of the burn-in walk, 0 is centred
 	CMMotionManager *_motion;
 	// the shake being counted, and the "leave?" popup
 	CFTimeInterval _jolt, _firstJolt;
@@ -281,8 +286,9 @@ static UIImage *agaWallpaper(void) {
 	_wallpaper.clipsToBounds = YES;
 	[self.view addSubview:_wallpaper];
 	[self.view addSubview:_canvas];
+	// now, not after the window is up, or the first frames are black
+	[self loadWallpaper];
 	[self loadScripts];
-	[self shift];
 	// tap to get back to the lock screen, a shake works too
 	UITapGestureRecognizer *leave = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(screenTapped)];
 	[self.view addGestureRecognizer:leave];
@@ -448,20 +454,19 @@ static UIImage *agaWallpaper(void) {
 
 - (void)shift {
 	if (![agaPref(@"antiBurnIn") boolValue]) return;
+	// only called by the timer, so every AOD opens centred
 	// walk a small square so no pixel stays lit for long
 	static const int offsets[8][2] = {{0, 0}, {6, 0}, {6, 6}, {0, 6}, {-6, 6}, {-6, 0}, {-6, -6}, {0, -6}};
-	// kept between activations, so short ones don't reuse the same pixels
-	static NSUInteger step;
-	step = (step + 1) % 8;
-	_canvas.transform = CGAffineTransformMakeTranslation(offsets[step][0], offsets[step][1]);
-	_shown.transform = CGAffineTransformMakeTranslation(offsets[step][0], offsets[step][1]);
-	_wallpaper.transform = CGAffineTransformMakeTranslation(offsets[step][0], offsets[step][1]);
-	AGALog(@"anti burn-in: offset=(%d, %d)", offsets[step][0], offsets[step][1]);
+	_step = (_step + 1) % 8;
+	// the wallpaper and anything covering the screen stay put, or their edges show
+	_canvas.drift = CGPointMake(offsets[_step][0], offsets[_step][1]);
+	_shown.transform = CGAffineTransformMakeTranslation(offsets[_step][0], offsets[_step][1]);
+	AGALog(@"anti burn-in: offset=(%d, %d)", offsets[_step][0], offsets[_step][1]);
 }
 - (void)tick {
 	[self shift];
 	[_canvas setNeedsDisplay];
-	AGALog(@"tick: offset=(%.0f, %.0f) brightness=%.2f", _canvas.transform.tx, _canvas.transform.ty, UIScreen.mainScreen.brightness);
+	AGALog(@"tick: offset=(%.0f, %.0f) brightness=%.2f", _canvas.drift.x, _canvas.drift.y, UIScreen.mainScreen.brightness);
 }
 - (void)tapped {
 	agaTapped(@"tap");
@@ -539,9 +544,7 @@ static UIImage *agaWallpaper(void) {
 	[_ask removeFromSuperview];
 	_ask = nil;
 }
-// sound, video and the timeline, started once the first frame is on screen
-- (void)start {
-	if (!agaCovered) [_canvas resumeMedia];
+- (void)loadWallpaper {
 	// looking for it takes a moment, so only every 10 minutes
 	static UIImage *wallpaper;
 	static CFTimeInterval looked;
@@ -557,6 +560,12 @@ static UIImage *agaWallpaper(void) {
 		}
 	}
 	_wallpaper.image = wallpaper;
+}
+// sound, video and the timeline, started once the first frame is on screen
+- (void)start {
+	if (!agaCovered) [_canvas resumeMedia];
+	// tries again if nothing was found before the window went up
+	if (!_wallpaper.image) [self loadWallpaper];
 }
 - (void)setCovered:(BOOL)covered {
 	_canvas.hidden = covered;

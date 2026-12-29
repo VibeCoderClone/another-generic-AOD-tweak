@@ -778,6 +778,11 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	return _content.clipsToBounds;
 }
 
+- (void)setDrift:(CGPoint)drift {
+	_drift = drift;
+	[self setNeedsLayout];
+}
+
 - (void)setClipsElements:(BOOL)clips {
 	_content.clipsToBounds = clips;
 }
@@ -914,7 +919,8 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	spill += view.spill;
 	view.transform = CGAffineTransformIdentity;
 	view.bounds = CGRectMake(0, 0, frame.size.width + spill * 2, frame.size.height + spill * 2);
-	view.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+	CGPoint drift = CGRectContainsRect(frame, self.bounds) ? CGPointZero : _drift;
+	view.center = CGPointMake(CGRectGetMidX(frame) + drift.x, CGRectGetMidY(frame) + drift.y);
 	view.transform = [self transformOf:element];
 	// a matte only lends its shape: invisible, but still selectable and movable
 	view.alpha = [self isMatte:element] ? 0 : [self value:@"alpha" of:element] / 100;

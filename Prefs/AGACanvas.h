@@ -94,6 +94,8 @@ static inline BOOL AGAIsPlainNull(NSDictionary *element) {
 @property (nonatomic) BOOL reachesOutside;
 // cuts elements off at the screen's edges, on unless the AOD itself turns it off
 @property (nonatomic) BOOL clipsElements;
+// burn-in shift in points, elements that cover the whole canvas don't move
+@property (nonatomic) CGPoint drift;
 - (NSMutableDictionary *)elementAt:(CGPoint)point;
 @property (nonatomic, readonly) BOOL playing;
 @property (nonatomic, copy) void (^ticked)(double time);
