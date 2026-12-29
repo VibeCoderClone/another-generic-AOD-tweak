@@ -6,7 +6,7 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = AnotherGenericAODTweak
 
 AnotherGenericAODTweak_FILES = Tweak.x Prefs/AGACanvas.m Prefs/AGAGroups.m Prefs/AGALog.m Prefs/AGAScript.m Prefs/AGALua.c
-AnotherGenericAODTweak_FRAMEWORKS = UIKit CoreGraphics QuartzCore AVFoundation CoreMedia ImageIO
+AnotherGenericAODTweak_FRAMEWORKS = UIKit CoreGraphics QuartzCore AVFoundation CoreMedia ImageIO CoreMotion
 AnotherGenericAODTweak_CFLAGS = -fobjc-arc -Ivendor/luajit/include
 AnotherGenericAODTweak_LDFLAGS = vendor/luajit/lib/libluajit.a
 

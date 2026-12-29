@@ -8,6 +8,8 @@ static inline BOOL AGAIsPad(void) {
 }
 
 // iPad themes carry their own design size, "canvas": [w, h]. Others fill the screen
+#define AGA_WALLPAPER_FILE @"/var/mobile/Documents/agaodt_wallpaper.jpg"
+
 static inline CGSize AGACanvasSize(NSDictionary *theme, CGSize fallback) {
 	NSArray *size = theme[@"canvas"];
 	return size.count == 2 ? CGSizeMake([size[0] doubleValue], [size[1] doubleValue]) : fallback;

@@ -14,6 +14,8 @@
 @property (nonatomic, strong) UIView *wave;
 // measured once, update runs on every frame
 @property (nonatomic) CGFloat nameWidth;
+// the trim handles, only on the selected clip
+@property (nonatomic, strong) UIView *first, *last;
 @end
 @implementation AGAClip
 @end
@@ -117,15 +119,16 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 }
 @end
 
-// begins once the finger has rested for 0.1 s. Moving restarts the wait
+// how far in from either end a touch trims instead of moving
+static CGFloat AGAEdge(UIView *clip) {
+	return MIN(20, clip.bounds.size.width / 3);
+}
+
+// begins at once on a trim handle, anywhere else once the finger has rested for 0.35 s
 @interface AGAHold : UIGestureRecognizer
 @end
 @implementation AGAHold {
 	CGPoint _anchor;
-}
-- (void)wait {
-	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(pickUp) object:nil];
-	[self performSelector:@selector(pickUp) withObject:nil afterDelay:0.1 inModes:@[NSRunLoopCommonModes]];
 }
 - (void)pickUp {
 	if (self.state == UIGestureRecognizerStatePossible) self.state = UIGestureRecognizerStateBegan;
@@ -133,7 +136,12 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
 	if (self.numberOfTouches > 1) return;
 	_anchor = [touches.anyObject locationInView:nil];
-	[self wait];
+	CGFloat x = [touches.anyObject locationInView:self.view].x;
+	if (((AGAClip *)self.view).first && (x < AGAEdge(self.view) || x > self.view.bounds.size.width - AGAEdge(self.view))) {
+		self.state = UIGestureRecognizerStateBegan;
+		return;
+	}
+	[self performSelector:@selector(pickUp) withObject:nil afterDelay:0.35 inModes:@[NSRunLoopCommonModes]];
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
 	if (self.state != UIGestureRecognizerStatePossible) {
@@ -141,10 +149,8 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 		return;
 	}
 	CGPoint point = [touches.anyObject locationInView:nil];
-	// a resting finger still trembles a little
-	if (hypot(point.x - _anchor.x, point.y - _anchor.y) < 3) return;
-	_anchor = point;
-	[self wait];
+	// a swipe scrolls the timeline, it never picks a clip up
+	if (hypot(point.x - _anchor.x, point.y - _anchor.y) > 8) self.state = UIGestureRecognizerStateFailed;
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
 	self.state = self.state == UIGestureRecognizerStatePossible ? UIGestureRecognizerStateFailed : UIGestureRecognizerStateEnded;
@@ -179,8 +185,11 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 	NSInteger _edge;
 	UIPanGestureRecognizer *_scrub;
 	UIView *_end;
-	BOOL _moved;
 	double _width;
+	// picking up: where it started, 0 until the direction is known, 1 sideways, 2 up and down
+	CGPoint _grab;
+	NSInteger _axis, _rowFrom, _rowTo;
+	id _lifted;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -315,6 +324,16 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 		[clip addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];
 		[clip addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)]];
 		[clip addGestureRecognizer:[[AGAHold alloc] initWithTarget:self action:@selector(dragged:)]];
+		if (element == _canvas.selected) {
+			clip.first = [UIView new];
+			clip.last = [UIView new];
+			for (UIView *handle in @[clip.first, clip.last]) {
+				handle.backgroundColor = UIColor.whiteColor;
+				handle.layer.cornerRadius = 2.5;
+				handle.userInteractionEnabled = NO;
+				[clip addSubview:handle];
+			}
+		}
 		if ([type isEqual:@"audio"]) {
 			AGAWave *wave = [AGAWave new];
 			wave.opaque = NO;
@@ -346,6 +365,35 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 	[self update];
 }
 
+- (id)trackOf:(NSDictionary *)element {
+	return element[@"track"] ?: [NSValue valueWithNonretainedObject:element];
+}
+
+// one for each row, top first
+- (NSMutableArray *)tracks {
+	NSMutableArray *tracks = [NSMutableArray array];
+	for (AGAClip *clip in _clips) {
+		id track = [self trackOf:clip.element];
+		if (![tracks containsObject:track]) [tracks addObject:track];
+	}
+	return tracks;
+}
+
+// moves every layer of the lifted track to its new row
+- (void)drop {
+	NSMutableArray *tracks = [self tracks];
+	[tracks removeObject:_lifted];
+	[tracks insertObject:_lifted atIndex:MIN((NSUInteger)_rowTo, tracks.count)];
+	// elements are stored back to front, the rows run front to back
+	NSMutableArray *ordered = [NSMutableArray array];
+	for (id track in tracks) {
+		for (AGAClip *clip in _clips) {
+			if ([[self trackOf:clip.element] isEqual:track]) [ordered insertObject:clip.element atIndex:0];
+		}
+	}
+	[(NSMutableArray *)_canvas.elements setArray:ordered];
+}
+
 - (void)update {
 	double now = _canvas.time, end = _canvas.length;
 	int seconds = (int)now, total = (int)ceil(end);
@@ -363,14 +411,13 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 	_rows.frame = CGRectMake(0, 92, width, MAX(0, self.bounds.size.height - 92));
 	_rows.clipsToBounds = YES;
 	// the two halves of a split share a track, and so a row
-	NSMutableArray *tracks = [NSMutableArray array];
+	NSMutableArray *tracks = [self tracks];
+	if (_lifted && [tracks containsObject:_lifted]) {
+		[tracks removeObject:_lifted];
+		[tracks insertObject:_lifted atIndex:MIN((NSUInteger)_rowTo, tracks.count)];
+	}
 	for (AGAClip *clip in _clips) {
-		id track = clip.element[@"track"] ?: [NSValue valueWithNonretainedObject:clip.element];
-		NSUInteger row = [tracks indexOfObject:track];
-		if (row == NSNotFound) {
-			row = tracks.count;
-			[tracks addObject:track];
-		}
+		NSUInteger row = [tracks indexOfObject:[self trackOf:clip.element]];
 		double start = [clip.element[@"start"] doubleValue], duration = [clip.element[@"duration"] doubleValue];
 		CGFloat x = origin + start * AGA_SECOND;
 		// no duration runs to the end of the timeline
@@ -383,6 +430,8 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 		CGFloat shift = MAX(0, MIN(-x, length - name - 50));
 		clip.icon.frame = CGRectMake(10 + shift, 10, 16, 16);
 		clip.label.frame = CGRectMake(40 + shift, 8, name, 20);
+		clip.first.frame = CGRectMake(3, 8, 5, 20);
+		clip.last.frame = CGRectMake(length - 8, 8, 5, 20);
 		if (clip.wave) {
 			AGAWave *wave = (AGAWave *)clip.wave;
 			CGFloat from = MAX(0, -x), to = MIN(length, width - x);
@@ -478,17 +527,19 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 	}];
 }
 
-// the middle moves the clip, either end trims it
+// the middle moves the clip or its track, either end trims it
 - (void)dragged:(AGAHold *)pan {
 	AGAClip *clip = (AGAClip *)pan.view;
 	NSMutableDictionary *element = clip.element;
+	CGPoint point = [pan locationInView:nil];
 	if (pan.state == UIGestureRecognizerStateBegan) {
 		CGFloat x = [pan locationInView:clip].x;
-		_edge = x < 24 ? -1 : x > clip.bounds.size.width - 24 ? 1 : 0;
+		_edge = x < AGAEdge(clip) ? -1 : x > clip.bounds.size.width - AGAEdge(clip) ? 1 : 0;
 		_start = [element[@"start"] doubleValue];
 		_length = [element[@"duration"] doubleValue];
-		_from = [pan locationInView:self].x;
-		_moved = NO;
+		_grab = point;
+		_axis = 0;
+		_lifted = nil;
 		// seconds on screen, which is the length of an open ended clip
 		_width = clip.bounds.size.width / AGA_SECOND;
 		// the clip is picked up, so the timeline stops scrolling
@@ -497,13 +548,50 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 		[_momentum stop];
 		[[UIImpactFeedbackGenerator new] impactOccurred];
 		clip.alpha = 0.7;
+		return;
 	}
 	BOOL done = pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled;
 	if (done) clip.alpha = 1;
-	if (fabs([pan locationInView:self].x - _from) > 3) _moved = YES;
-	// a hold without a drag changes nothing
-	if (!_moved) return;
-	double move = ([pan locationInView:self].x - _from) / AGA_SECOND;
+	CGFloat dx = point.x - _grab.x, dy = point.y - _grab.y;
+	if (!_axis) {
+		// a hold, or a little wobble, changes nothing
+		if (hypot(dx, dy) < (_edge ? 4 : 12)) return;
+		_axis = !_edge && fabs(dy) > fabs(dx) ? 2 : 1;
+		if (_axis == 2) {
+			_lifted = [self trackOf:element];
+			_rowFrom = _rowTo = [[self tracks] indexOfObject:_lifted];
+			if (self.lifting) self.lifting();
+		} else if (!_edge) {
+			// no jump once the direction is settled
+			_from = point.x;
+		}
+		if (_edge) _from = _grab.x;
+	}
+	if (_axis == 2) {
+		NSInteger rows = [self tracks].count;
+		NSInteger row = MIN(rows - 1, MAX(0, _rowFrom + (NSInteger)lround(dy / 44)));
+		if (row != _rowTo) {
+			_rowTo = row;
+			[[UISelectionFeedbackGenerator new] selectionChanged];
+		}
+		// follows the row when the list is taller than the screen
+		CGFloat seen = _rows.bounds.size.height - 60;
+		_scroll = MAX(0, MAX(row * 44.0 + 42 - seen, MIN(_scroll, row * 44.0)));
+		if (done) {
+			BOOL moved = pan.state == UIGestureRecognizerStateEnded && _rowTo != _rowFrom;
+			if (moved) [self drop];
+			_lifted = nil;
+			if (moved) {
+				[_canvas save];
+				[_canvas setNeedsDisplay];
+				[self reload];
+				return;
+			}
+		}
+		[self update];
+		return;
+	}
+	double move = (point.x - _from) / AGA_SECOND;
 	// a duration set by hand is the limit, on Auto the timeline grows with the clip
 	double limit = [_canvas.theme[@"length"] doubleValue] ?: 3600;
 	if (_edge > 0) {

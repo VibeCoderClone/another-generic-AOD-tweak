@@ -27,6 +27,7 @@ static const CGFloat AGAPanelWide = 500;
 	AGATimeline *_timeline;
 	AGAPanel *_panel;
 	UIView *_stage;
+	UIImageView *_wallpaper;
 	UIButton *_back, *_applyButton, *_add, *_shrink;
 	CGFloat _zoom, _keyboard;
 	CGPoint _pan;
@@ -72,6 +73,12 @@ static const CGFloat AGAPanelWide = 500;
 		gesture.delegate = self;
 		[_canvas addGestureRecognizer:gesture];
 	}
+	// the tweak leaves a copy of the wallpaper here once the AOD has been shown
+	_wallpaper = [[UIImageView alloc] initWithImage:[UIImage imageWithContentsOfFile:AGA_WALLPAPER_FILE]];
+	_wallpaper.backgroundColor = UIColor.blackColor;
+	_wallpaper.contentMode = UIViewContentModeScaleAspectFill;
+	_wallpaper.clipsToBounds = YES;
+	[_stage addSubview:_wallpaper];
 	[_stage addSubview:_canvas];
 	_canvas.reachesOutside = YES;
 	// a tap outside the panel closes it
@@ -120,6 +127,9 @@ static const CGFloat AGAPanelWide = 500;
 	_panel.closed = ^{ [weakSelf.view setNeedsLayout]; };
 	_panel.stepAside = ^(double seconds) { [weakSelf stepAside:seconds]; };
 	for (UIView *view in @[_timeline, _back, _applyButton, _add, _shrink, _panel]) [self.view addSubview:view];
+	// the other rows must be in sight while a track is moved
+	__weak AGAPanel *panel = _panel;
+	_timeline.lifting = ^{ if (!panel.hidden) [panel dismiss]; };
 
 	_canvas.edited = ^{ [weakSelf edited]; };
 	_canvas.ticked = ^(double time) { [weakSelf ticked]; };
@@ -297,6 +307,7 @@ static const CGFloat AGAPanelWide = 500;
 	_canvas.center = CGPointMake(size.width / 2 + _pan.x, size.height / 2 + _pan.y);
 	_canvas.transform = CGAffineTransformMakeScale(scale, scale);
 	_canvas.handleScale = 1 / scale;
+	_wallpaper.frame = _canvas.frame;
 	[_canvas setNeedsDisplay];
 }
 

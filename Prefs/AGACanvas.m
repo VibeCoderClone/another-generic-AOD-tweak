@@ -275,7 +275,9 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 - (instancetype)initWithFrame:(CGRect)frame theme:(NSDictionary *)saved {
 	if ((self = [super initWithFrame:frame])) {
-		self.backgroundColor = UIColor.blackColor;
+		// what is behind the elements is the wallpaper, black is an element like any other
+		self.backgroundColor = UIColor.clearColor;
+		self.opaque = NO;
 		self.contentMode = UIViewContentModeRedraw;
 		static NSCache *images;
 		static dispatch_once_t cached;
@@ -322,6 +324,13 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		[_elements insertObject:[@{@"type": @"date", @"x": @0, @"y": @72, @"w": @0, @"h": @0} mutableCopy] atIndex:index++];
 		[_elements insertObject:[@{@"type": @"time", @"x": @0, @"y": @(72 + date * 1.2), @"w": @0, @"h": @0} mutableCopy] atIndex:index];
 		_theme[@"hasClock"] = @YES;
+	}
+	// a little larger than the screen, so the burn-in shift shows no edge. Locked, so taps pass it by
+	if (![_theme[@"hasBackground"] boolValue]) {
+		CGSize size = self.bounds.size;
+		[_elements insertObject:[@{@"type": @"shape", @"shape": @"rect", @"name": @"Background", @"color": @0, @"radius": @0, @"locked": @YES,
+			@"x": @(-size.width / 2 - 8), @"y": @-8, @"w": @(size.width + 16), @"h": @(size.height + 16)} mutableCopy] atIndex:0];
+		_theme[@"hasBackground"] = @YES;
 	}
 }
 
@@ -1197,7 +1206,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side)] imageWithActions:^(UIGraphicsImageRendererContext *renderer) {
 		CGContextRef context = renderer.CGContext;
 		[[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, side, side) cornerRadius:8] addClip];
-		[self.backgroundColor setFill];
+		[UIColor.blackColor setFill];
 		UIRectFill(CGRectMake(0, 0, side, side));
 		CGContextTranslateCTM(context, side / 2, side / 2);
 		CGContextScaleCTM(context, scale, scale);

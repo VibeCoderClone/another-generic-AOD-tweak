@@ -6,6 +6,8 @@
 @property (nonatomic, weak) AGACanvas *canvas;
 @property (nonatomic, strong) UIButton *settings;
 @property (nonatomic, copy) void (^picked)(NSMutableDictionary *element);
+// a track is being moved up or down
+@property (nonatomic, copy) void (^lifting)(void);
 - (void)reload;
 - (void)update;
 // how much of the bottom the panel hides

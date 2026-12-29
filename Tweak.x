@@ -8,6 +8,7 @@
 #import <notify.h>
 #import <mach/mach.h>
 #import <ptrauth.h>
+#import <CoreMotion/CoreMotion.h>
 #import "Prefs/AGACanvas.h"
 #import "Prefs/AGALog.h"
 #import "Prefs/AGAScript.h"
@@ -184,6 +185,58 @@ static void agaTapped(NSString *reason);
 @implementation AGAElementScript
 @end
 
+#pragma mark - Wallpaper
+
+// a view that holds or shows the wallpaper. iOS keeps changing where it lives, so look for it
+static void agaFindWallpaper(UIView *view, UIImage **image, UIView **drawn) {
+	NSString *name = NSStringFromClass(view.class);
+	if ([name containsString:@"Wallpaper"] || [name containsString:@"Poster"]) {
+		for (NSString *key in @[@"wallpaperImage", @"_displayedImage"]) {
+			if (*image || ![view respondsToSelector:NSSelectorFromString(key)]) continue;
+			@try {
+				id value = [view valueForKey:key];
+				if ([value isKindOfClass:UIImage.class]) *image = value;
+			} @catch (NSException *exception) {}
+		}
+		CGSize size = view.bounds.size, screen = UIScreen.mainScreen.bounds.size;
+		if (!*drawn && size.width >= screen.width && size.height >= screen.height) *drawn = view;
+	}
+	for (UIView *child in view.subviews) agaFindWallpaper(child, image, drawn);
+}
+
+// iOS 15 keeps a copy on disk
+static UIImage *agaStoredWallpaper(void) {
+	if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion > 15) return nil;
+	void *library = dlopen("/System/Library/PrivateFrameworks/AppSupport.framework/AppSupport", RTLD_NOW);
+	CFArrayRef (*decode)(CFDataRef, void *, int, void *) = library ? (CFArrayRef (*)(CFDataRef, void *, int, void *))dlsym(library, "CPBitmapCreateImagesFromData") : NULL;
+	if (!decode) return nil;
+	for (NSString *name in @[@"LockBackground", @"HomeBackground"]) {
+		NSData *data = [NSData dataWithContentsOfFile:[NSString stringWithFormat:@"/var/mobile/Library/SpringBoard/%@.cpbitmap", name]];
+		NSArray *images = data ? CFBridgingRelease(decode((__bridge CFDataRef)data, NULL, 1, NULL)) : nil;
+		if (images.count) return [UIImage imageWithCGImage:(__bridge CGImageRef)images[0]];
+	}
+	return nil;
+}
+
+static UIImage *agaWallpaper(void) {
+	UIImage *image = nil;
+	UIView *drawn = nil;
+	for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+		if (![scene isKindOfClass:UIWindowScene.class]) continue;
+		for (UIWindow *window in ((UIWindowScene *)scene).windows) agaFindWallpaper(window, &image, &drawn);
+	}
+	if (!image) image = agaStoredWallpaper();
+	if (!image && drawn) {
+		__block BOOL whole = NO;
+		UIImage *picture = [[[UIGraphicsImageRenderer alloc] initWithSize:drawn.bounds.size] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+			whole = [drawn drawViewHierarchyInRect:drawn.bounds afterScreenUpdates:NO];
+		}];
+		if (whole) image = picture;
+	}
+	if (!image) AGAError(@"wallpaper not found, black is shown behind the theme");
+	return image;
+}
+
 @interface AGAAODController : UIViewController
 - (void)setCovered:(BOOL)covered;
 - (void)start;
@@ -196,6 +249,13 @@ static void agaTapped(NSString *reason);
 	NSMutableArray<AGAElementScript *> *_scripts;
 	UILabel *_shown;
 	BOOL _stopped;
+	UIImageView *_wallpaper;
+	CMMotionManager *_motion;
+	// the shake being counted, and the "leave?" popup
+	CFTimeInterval _jolt, _firstJolt;
+	NSUInteger _jolts;
+	UIView *_ask;
+	UITapGestureRecognizer *_leave;
 }
 - (BOOL)_canShowWhileLocked {
 	return YES;
@@ -219,21 +279,19 @@ static void agaTapped(NSString *reason);
 	_canvas.center = CGPointMake(screen.width / 2, screen.height / 2);
 	_canvas.transform = CGAffineTransformMakeScale(_scale, _scale);
 	_canvas.userInteractionEnabled = NO;
+	// a little oversized, for the burn-in shift
+	_wallpaper = [[UIImageView alloc] initWithFrame:CGRectInset(self.view.bounds, -8, -8)];
+	_wallpaper.contentMode = UIViewContentModeScaleAspectFill;
+	_wallpaper.clipsToBounds = YES;
+	[self.view addSubview:_wallpaper];
 	[self.view addSubview:_canvas];
 	[self loadScripts];
 	[self shift];
-	// tap to get back to the lock screen
-	UITapGestureRecognizer *leave = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)];
-	[self.view addGestureRecognizer:leave];
+	// touches do nothing, a shake asks to leave. The side button always works
 	BOOL tappable = NO;
 	for (AGAElementScript *script in _scripts) tappable |= [script.triggers[@"tap"] boolValue];
-	if (tappable) {
-		// one tap runs the scripts, so leaving takes two
-		leave.numberOfTapsRequired = 2;
-		UITapGestureRecognizer *run = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(scriptTapped)];
-		[run requireGestureRecognizerToFail:leave];
-		[self.view addGestureRecognizer:run];
-	}
+	if (tappable) [self.view addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(scriptTapped)]];
+	[self watchShakes];
 
 	// redraw at the start of every minute, a still picture lets the display idle
 	NSDate *next = [NSDate dateWithTimeIntervalSinceReferenceDate:(floor(NSDate.timeIntervalSinceReferenceDate / 60) + 1) * 60];
@@ -393,6 +451,7 @@ static void agaTapped(NSString *reason);
 	step = (step + 1) % 8;
 	_canvas.transform = CGAffineTransformMake(_scale, 0, 0, _scale, offsets[step][0], offsets[step][1]);
 	_shown.transform = CGAffineTransformMakeTranslation(offsets[step][0], offsets[step][1]);
+	_wallpaper.transform = CGAffineTransformMakeTranslation(offsets[step][0], offsets[step][1]);
 	AGALog(@"anti burn-in: offset=(%d, %d)", offsets[step][0], offsets[step][1]);
 }
 - (void)tick {
@@ -403,18 +462,119 @@ static void agaTapped(NSString *reason);
 - (void)tapped {
 	agaTapped(@"tap");
 }
+
+#pragma mark Leaving
+
+// without a working accelerometer a double tap must still get out
+- (void)allowTaps {
+	if (_leave || _stopped) return;
+	AGAError(@"no accelerometer readings, a double tap leaves the AOD");
+	_leave = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)];
+	_leave.numberOfTapsRequired = 2;
+	[self.view addGestureRecognizer:_leave];
+}
+
+- (void)watchShakes {
+	_motion = [CMMotionManager new];
+	if (!_motion.accelerometerAvailable) {
+		[self allowTaps];
+		return;
+	}
+	__weak __typeof__(self) weakSelf = self;
+	_motion.accelerometerUpdateInterval = 1.0 / 30;
+	[_motion startAccelerometerUpdatesToQueue:NSOperationQueue.mainQueue withHandler:^(CMAccelerometerData *data, NSError *error) {
+		if (data) [weakSelf moved:data.acceleration];
+	}];
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		__typeof__(self) strongSelf = weakSelf;
+		if (strongSelf && !strongSelf->_motion.accelerometerData) [strongSelf allowTaps];
+	});
+}
+
+// three hard jolts within 1.5 s count as a shake, walking stays well below
+- (void)moved:(CMAcceleration)force {
+	if (_stopped || agaCovered || _ask) return;
+	if (sqrt(force.x * force.x + force.y * force.y + force.z * force.z) < 2.2) return;
+	CFTimeInterval now = CACurrentMediaTime();
+	if (now - _jolt < 0.12) return;
+	_jolt = now;
+	if (!_jolts || now - _firstJolt > 1.5) {
+		_jolts = 0;
+		_firstJolt = now;
+	}
+	if (++_jolts < 3) return;
+	_jolts = 0;
+	[self ask];
+}
+
+- (void)ask {
+	[[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeWarning];
+	CGSize screen = self.view.bounds.size;
+	_ask = [[UIView alloc] initWithFrame:self.view.bounds];
+	_ask.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6];
+	UIView *card = [[UIView alloc] initWithFrame:CGRectMake(screen.width / 2 - 135, screen.height / 2 - 70, 270, 140)];
+	card.backgroundColor = [UIColor colorWithWhite:0.15 alpha:1];
+	card.layer.cornerRadius = 20;
+	[_ask addSubview:card];
+	UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(12, 20, 246, 44)];
+	title.text = @"Exit Always On Display?";
+	title.textColor = UIColor.whiteColor;
+	title.textAlignment = NSTextAlignmentCenter;
+	title.font = [UIFont boldSystemFontOfSize:17];
+	[card addSubview:title];
+	for (NSUInteger i = 0; i < 2; i++) {
+		UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+		button.frame = CGRectMake(12 + i * 127, 76, 119, 48);
+		button.backgroundColor = i ? UIColor.systemRedColor : [UIColor colorWithWhite:0.3 alpha:1];
+		button.tintColor = UIColor.whiteColor;
+		button.layer.cornerRadius = 12;
+		[button setTitle:i ? @"Exit" : @"Cancel" forState:UIControlStateNormal];
+		[button addTarget:self action:i ? @selector(tapped) : @selector(cancelAsk) forControlEvents:UIControlEventTouchUpInside];
+		[card addSubview:button];
+	}
+	[self.view addSubview:_ask];
+	// an unanswered popup goes away again
+	__weak __typeof__(self) weakSelf = self;
+	__weak UIView *shown = _ask;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		if (shown) [weakSelf cancelAsk];
+	});
+}
+
+- (void)cancelAsk {
+	[_ask removeFromSuperview];
+	_ask = nil;
+}
 // sound, video and the timeline, started once the first frame is on screen
 - (void)start {
 	if (!agaCovered) [_canvas resumeMedia];
+	// looking for it takes a moment, so only every 10 minutes
+	static UIImage *wallpaper;
+	static CFTimeInterval looked;
+	if (!wallpaper || CACurrentMediaTime() - looked > 600) {
+		UIImage *found = agaWallpaper();
+		if (found) {
+			wallpaper = found;
+			looked = CACurrentMediaTime();
+			// for the editor's preview
+			dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+				[UIImageJPEGRepresentation(found, 0.8) writeToFile:AGA_WALLPAPER_FILE atomically:YES];
+			});
+		}
+	}
+	_wallpaper.image = wallpaper;
 }
 - (void)setCovered:(BOOL)covered {
 	_canvas.hidden = covered;
+	_wallpaper.hidden = covered;
+	if (covered) [self cancelAsk];
 	_shown.hidden = covered;
 	if (covered) [_canvas stopMedia];
 	else [_canvas resumeMedia];
 }
 - (void)stop {
 	_stopped = YES;
+	[_motion stopAccelerometerUpdates];
 	[_timer invalidate];
 	for (AGAElementScript *script in _scripts) {
 		[script.after invalidate];
@@ -902,6 +1062,11 @@ static BOOL agaCameraVisible(UIViewController *controller) {
 // runs every second. Doesn't rely on SpringBoard's idle timer to bring the AOD back
 static void agaWatch(void) {
 	if (agaWindow) {
+		// Face ID or the home button may unlock underneath, never sit over an unlocked phone
+		if (![[%c(SBLockScreenManager) sharedInstance] isUILocked]) {
+			agaHide(@"unlocked");
+			return;
+		}
 		// quiet hours can start, or the battery run low, while the AOD is up
 		NSString *cutoff = agaCutoffReason();
 		if (cutoff) {
@@ -977,6 +1142,14 @@ static BOOL agaSkipDimWarning(void) {
 }
 - (void)idleTimerDidExpire:(id)timer {
 	if (!agaHandleAutoLock(self)) %orig;
+}
+%end
+
+// Control Center and the other edge swipes stay shut while the AOD is up
+%hook SBSystemGestureManager
+- (BOOL)gestureRecognizerShouldBegin:(id)recognizer {
+	if (agaWindow) return NO;
+	return %orig;
 }
 %end
 
@@ -1319,7 +1492,7 @@ static void agaDumpMethod(NSString *className, NSString *selectorName) {
 	CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, agaDismiss, CFSTR("com.apple.springboard.hasBlankedScreen"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 	AGALog(@"loaded: iOS %@", NSProcessInfo.processInfo.operatingSystemVersionString);
 	// a missing class or method means that hook silently does nothing
-	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidWarn:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidWarn:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidExpire:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidExpire:"], @[@"SpringBoard", @"frontDisplayDidChange:"], @[@"SBScreenshotManager", @"saveScreenshotsWithCompletion:"], @[@"SBCombinationHardwareButton", @"screenshotGesture:"], @[@"SBCombinationHardwareButtonActions", @"performTakeScreenshotAction"], @[@"SpringBoard", @"takeScreenshot"], @[@"SpringBoard", @"takeScreenshotAndEdit:"]]) {
+	for (NSArray *hook in @[@[@"SBSleepWakeHardwareButtonInteraction", @"_performSleep"], @[@"SBPowerDownViewController", @"viewWillAppear:"], @[@"SBSystemGestureManager", @"gestureRecognizerShouldBegin:"], @[@"SBIdleTimerDescriptorFactory", @"idleTimerDescriptorForBehavior:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidWarn:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidWarn:"], @[@"SBIdleTimerPolicyAggregator", @"idleTimerDidExpire:"], @[@"SBIdleTimerGlobalCoordinator", @"idleTimerDidExpire:"], @[@"SpringBoard", @"frontDisplayDidChange:"], @[@"SBScreenshotManager", @"saveScreenshotsWithCompletion:"], @[@"SBCombinationHardwareButton", @"screenshotGesture:"], @[@"SBCombinationHardwareButtonActions", @"performTakeScreenshotAction"], @[@"SpringBoard", @"takeScreenshot"], @[@"SpringBoard", @"takeScreenshotAndEdit:"]]) {
 		// class_getInstanceMethod, unlike a message to the class, doesn't run +initialize this early
 		if (!class_getInstanceMethod(NSClassFromString(hook[0]), NSSelectorFromString(hook[1]))) AGAError(@"hook target missing: -[%@ %@]", hook[0], hook[1]);
 		else AGALog(@"hook target found: -[%@ %@]", hook[0], hook[1]);
