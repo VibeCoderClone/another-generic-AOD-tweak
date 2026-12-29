@@ -353,7 +353,7 @@ static const CGFloat AGAPanelWide = 500;
 	CGFloat top = safe.top + 52, height = _full ? size.height - top - safe.bottom - 52 : MAX(220, size.height * share);
 	// but the preview stays clear of an open panel
 	// on the select page, also leave room for the time, the ruler and one track
-	CGFloat page = _panel.pageHeight, track = page < 380 ? 140 : 0;
+	CGFloat page = _panel.pageHeight, track = page < 380 ? 118 : 0;
 	if (!_full && !_panel.hidden) height = MIN(height, MAX(180, size.height - top - safe.bottom - panelWidth / 390 * page - track));
 	_stage.frame = CGRectMake(0, top, size.width, height);
 	_timeline.frame = CGRectMake(0, top + height, size.width, MAX(0, size.height - top - height));

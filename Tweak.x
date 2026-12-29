@@ -278,6 +278,8 @@ static UIImage *agaWallpaper(void) {
 	_canvas.center = CGPointMake(screen.width / 2, screen.height / 2);
 	_canvas.transform = CGAffineTransformMakeScale(_scale, _scale);
 	_canvas.userInteractionEnabled = NO;
+	// the screen edge clips already, and the burn-in shift needs what lies just outside
+	_canvas.clipsElements = NO;
 	// a little oversized, for the burn-in shift
 	_wallpaper = [[UIImageView alloc] initWithFrame:CGRectInset(self.view.bounds, -8, -8)];
 	_wallpaper.contentMode = UIViewContentModeScaleAspectFill;

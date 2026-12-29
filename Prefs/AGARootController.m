@@ -39,11 +39,34 @@
 #pragma mark - Row icon
 
 #define AGA_ROW_ICON 24
+#define AGA_ROW_GAP 12
 
 // a bare glyph, coloured by the tintColor of the image view showing it
 static UIImage *AGARowIcon(NSString *name) {
 	return [AGAIcon(name, AGA_ROW_ICON, UIColor.blackColor, 1.8) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
+
+#pragma mark - Icon cell
+
+// the built-in cell, with the title closer to its icon
+@interface AGACell : UITableViewCell
+@end
+@implementation AGACell
+- (void)layoutSubviews {
+	[super layoutSubviews];
+	CGFloat left = CGRectGetMaxX(self.imageView.frame) + AGA_ROW_GAP;
+	for (UILabel *label in @[self.textLabel ?: (UILabel *)[UILabel new], self.detailTextLabel ?: (UILabel *)[UILabel new]]) {
+		CGRect frame = label.frame;
+		CGFloat move = frame.origin.x - left;
+		// only ever moves towards the icon, so right to left layouts stay as they are
+		if (!self.imageView.image || move <= 0 || CGRectIsEmpty(frame) || self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft) continue;
+		frame.origin.x = left;
+		frame.size.width += move;
+		label.frame = frame;
+	}
+	if (self.imageView.image) self.separatorInset = UIEdgeInsetsMake(0, self.contentView.directionalLayoutMargins.leading + AGA_ROW_ICON + AGA_ROW_GAP, 0, 0);
+}
+@end
 
 #pragma mark - Slider cell
 
@@ -101,7 +124,7 @@ static UIImage *AGARowIcon(NSString *name) {
 		_icon.tintColor = UIColor.labelColor;
 		_icon.translatesAutoresizingMaskIntoConstraints = NO;
 		[self.contentView addSubview:_icon];
-		_gap = [all.leadingAnchor constraintEqualToAnchor:_icon.trailingAnchor constant:16];
+		_gap = [all.leadingAnchor constraintEqualToAnchor:_icon.trailingAnchor constant:AGA_ROW_GAP];
 		UILayoutGuide *margins = self.contentView.layoutMarginsGuide;
 		[NSLayoutConstraint activateConstraints:@[
 			[_icon.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
@@ -120,8 +143,8 @@ static UIImage *AGARowIcon(NSString *name) {
 // line the text and separator up with the rows that use the built-in image view
 - (void)layoutSubviews {
 	CGFloat margin = self.contentView.directionalLayoutMargins.leading;
-	_gap.constant = margin;
-	self.separatorInset = UIEdgeInsetsMake(0, margin * 2 + AGA_ROW_ICON, 0, 0);
+	_gap.constant = AGA_ROW_GAP;
+	self.separatorInset = UIEdgeInsetsMake(0, margin + AGA_ROW_GAP + AGA_ROW_ICON, 0, 0);
 	[super layoutSubviews];
 }
 - (void)changed:(UISlider *)slider {
@@ -176,7 +199,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	label.font = [UIFont systemFontOfSize:13];
 }
 - (UITableViewCell *)switchCell:(NSString *)title icon:(UIImage *)icon subtitle:(NSString *)subtitle key:(NSString *)key fallback:(BOOL)fallback {
-	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+	UITableViewCell *cell = [[AGACell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
 	cell.selectionStyle = UITableViewCellSelectionStyleNone;
 	cell.imageView.image = icon;
 	cell.imageView.tintColor = UIColor.labelColor;
@@ -200,7 +223,7 @@ static UIImage *AGARowIcon(NSString *name) {
 // a boxed time on the right, tapping it opens the hour and minute wheels.
 // The hour is stored under key (as before), the minutes under key + "Minute"
 - (UITableViewCell *)timeCell:(NSString *)title icon:(UIImage *)icon key:(NSString *)key fallback:(int)hour {
-	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+	UITableViewCell *cell = [[AGACell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.selectionStyle = UITableViewCellSelectionStyleNone;
 	cell.imageView.image = icon;
 	cell.imageView.tintColor = UIColor.labelColor;
@@ -258,7 +281,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	}
 	if (path.section == 2 && path.row == 0) return [self switchCell:@"Scripting (Lua)" icon:AGARowIcon(@"code") subtitle:@"Run theme scripts from Property" key:@"scripting" fallback:NO];
 	if (path.section == 2) {
-		UITableViewCell *test = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+		UITableViewCell *test = [[AGACell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 		test.textLabel.text = @"Run Lua quick test";
 		test.textLabel.textColor = UIColor.systemBlueColor;
 		test.imageView.image = AGARowIcon(@"activity");
@@ -267,7 +290,7 @@ static UIImage *AGARowIcon(NSString *name) {
 		return test;
 	}
 	if (path.row == 4) return [self switchCell:@"Enable Logging" icon:AGARowIcon(@"scroll-text") subtitle:@"Verbose, for bug reports" key:@"logging" fallback:NO];
-	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+	UITableViewCell *cell = [[AGACell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.textLabel.text = @[@"Dump log", @"Dump sysinfo", @"View verbose log", @"Wipe log"][path.row];
 	cell.imageView.image = AGARowIcon(@[@"share", @"cpu", @"file-text", @"trash-2"][path.row]);
 	cell.textLabel.textColor = path.row == 3 ? UIColor.systemRedColor : UIColor.systemBlueColor;
@@ -459,7 +482,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	return CGFLOAT_MIN;
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
-	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+	UITableViewCell *cell = [[AGACell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	if (path.section) {
 		cell.textLabel.text = path.row == 0 ? @"What’s new" : @"Credits";
 		cell.imageView.image = path.row == 0 ? AGATile(@"zap", AGA_ORANGE) : AGATile(@"code", AGA_GREEN);

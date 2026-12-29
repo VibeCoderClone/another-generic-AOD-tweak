@@ -36,9 +36,12 @@ UIButton *AGAButton(UIView *parent, CGRect frame, NSString *title, NSString *ico
 	}] forControlEvents:UIControlEventTouchUpInside];
 	if (title && icon) {
 		UIImageView *image = [[UIImageView alloc] initWithImage:AGADesignIcon(icon, 24, UIColor.whiteColor, 2)];
-		image.center = CGPointMake(frame.size.width / 2, frame.size.height / 2 - 14);
 		[button addSubview:image];
-		AGAText(button, CGRectMake(8, frame.size.height / 2 + 4, frame.size.width - 16, 36), title, 14, UIColor.whiteColor);
+		UILabel *label = AGAText(button, CGRectMake(8, 0, frame.size.width - 16, 36), title, 14, UIColor.whiteColor);
+		CGFloat tall = ceil([label sizeThatFits:CGSizeMake(frame.size.width - 16, CGFLOAT_MAX)].height);
+		CGFloat top = floor((frame.size.height - 24 - 4 - tall) / 2);
+		image.center = CGPointMake(frame.size.width / 2, top + 12);
+		label.frame = CGRectMake(8, top + 28, frame.size.width - 16, tall);
 	} else if (icon) {
 		[button setImage:AGADesignIcon(icon, 22, UIColor.whiteColor, 2) forState:UIControlStateNormal];
 	} else {

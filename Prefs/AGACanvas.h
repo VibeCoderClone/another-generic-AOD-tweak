@@ -86,6 +86,8 @@ static inline BOOL AGAIsPlainNull(NSDictionary *element) {
 - (double)length;
 // takes touches outside its own bounds too (the editor's grey area)
 @property (nonatomic) BOOL reachesOutside;
+// cuts elements off at the screen's edges, on unless the AOD itself turns it off
+@property (nonatomic) BOOL clipsElements;
 - (NSMutableDictionary *)elementAt:(CGPoint)point;
 @property (nonatomic, readonly) BOOL playing;
 @property (nonatomic, copy) void (^ticked)(double time);

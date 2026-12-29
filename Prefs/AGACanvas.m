@@ -245,6 +245,8 @@ static UIImage *AGAGif(NSString *path) {
 @implementation AGACanvas {
 	NSMapTable *_views;
 	AGAOverlay *_overlay;
+	// holds the element views, so they can be clipped without cutting the selection box
+	UIView *_content;
 	NSMutableArray<NSValue *> *_stroke;
 	NSCache *_images;
 	CGPoint _start;
@@ -289,6 +291,10 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		_views = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
 		_live = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
 		_animations = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
+		_content = [[UIView alloc] initWithFrame:self.bounds];
+		_content.userInteractionEnabled = NO;
+		_content.clipsToBounds = YES;
+		[self addSubview:_content];
 		_overlay = [[AGAOverlay alloc] initWithFrame:self.bounds];
 		_overlay.canvas = self;
 		_overlay.userInteractionEnabled = NO;
@@ -748,6 +754,14 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[self setNeedsLayout];
 }
 
+- (BOOL)clipsElements {
+	return _content.clipsToBounds;
+}
+
+- (void)setClipsElements:(BOOL)clips {
+	_content.clipsToBounds = clips;
+}
+
 // the overlay is bigger than the canvas, so the selection box isn't cut at the edges
 - (void)layoutOverlay {
 	CGFloat k = MAX(1, _handleScale), margin = 150 * k;
@@ -771,6 +785,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 - (void)layoutSubviews {
 	[super layoutSubviews];
 	[self layoutOverlay];
+	_content.frame = self.bounds;
 	NSHashTable *live = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
 	NSUInteger index = 0;
 	for (NSMutableDictionary *element in _elements) {
@@ -788,7 +803,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		}
 		[self update:view];
 		// only reorder when needed, or layout would keep scheduling itself
-		if (index >= self.subviews.count || self.subviews[index] != view) [self insertSubview:view atIndex:index];
+		if (index >= _content.subviews.count || _content.subviews[index] != view) [_content insertSubview:view atIndex:index];
 		index++;
 	}
 	for (NSMutableDictionary *element in NSAllMapTableKeys(_views)) {

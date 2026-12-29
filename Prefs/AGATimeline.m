@@ -216,7 +216,7 @@ static CGFloat AGAEdge(UIView *clip) {
 		[_loop setImage:[UIImage systemImageNamed:@"repeat"] forState:UIControlStateNormal];
 		[_loop addTarget:self action:@selector(toggleLoop) forControlEvents:UIControlEventTouchUpInside];
 		[self addSubview:_loop];
-		_clock = AGAText(self, CGRectMake(16, 24, 120, 20), @"00:00", 13, AGAInk());
+		_clock = AGAText(self, CGRectMake(16, 20, 120, 20), @"00:00", 13, AGAInk());
 		_clock.textAlignment = NSTextAlignmentLeft;
 		_head = [UIView new];
 		_dot = [UIView new];
@@ -263,7 +263,7 @@ static CGFloat AGAEdge(UIView *clip) {
 		_revealed = selected;
 		[_momentum stop];
 		// its row goes to the top, the only one the panel leaves in sight
-		_scroll = MAX(0, round((clip.frame.origin.y - 6 + _scroll) / 44) * 44);
+		_scroll = MAX(0, round((clip.frame.origin.y - 2 + _scroll) / 44) * 44);
 		// and the playhead to its start, if none of it is on screen
 		if (CGRectGetMaxX(clip.frame) <= 0 || CGRectGetMinX(clip.frame) >= self.bounds.size.width) _canvas.time = [selected[@"start"] doubleValue];
 		[self update];
@@ -274,11 +274,11 @@ static CGFloat AGAEdge(UIView *clip) {
 - (void)layoutSubviews {
 	[super layoutSubviews];
 	CGFloat width = self.bounds.size.width;
-	_play.frame = CGRectMake(width / 2 - 22, 12, 44, 44);
-	_settings.frame = CGRectMake(width - 56, 12, 44, 44);
-	_loop.frame = CGRectMake(width - 96, 16, 36, 36);
-	_head.frame = CGRectMake(width / 2 - 1, 66, 2, self.bounds.size.height - 66);
-	_dot.frame = CGRectMake(width / 2 - 6, 62, 12, 12);
+	_play.frame = CGRectMake(width / 2 - 22, 8, 44, 44);
+	_settings.frame = CGRectMake(width - 56, 8, 44, 44);
+	_loop.frame = CGRectMake(width - 96, 12, 36, 36);
+	_head.frame = CGRectMake(width / 2 - 1, 54, 2, self.bounds.size.height - 54);
+	_dot.frame = CGRectMake(width / 2 - 6, 50, 12, 12);
 	[self update];
 }
 
@@ -408,7 +408,7 @@ static CGFloat AGAEdge(UIView *clip) {
 	if ([_play imageForState:UIControlStateNormal] != wanted) [_play setImage:wanted forState:UIControlStateNormal];
 	_loop.tintColor = [_canvas.theme[@"loop"] boolValue] ? AGAColor(AGA_PLAYHEAD) : [AGAInk() colorWithAlphaComponent:0.35];
 	CGFloat width = self.bounds.size.width, origin = width / 2 - now * AGA_SECOND;
-	_rows.frame = CGRectMake(0, 92, width, MAX(0, self.bounds.size.height - 92));
+	_rows.frame = CGRectMake(0, 74, width, MAX(0, self.bounds.size.height - 74));
 	_rows.clipsToBounds = YES;
 	// the two halves of a split share a track, and so a row
 	NSMutableArray *tracks = [self tracks];
@@ -424,7 +424,7 @@ static CGFloat AGAEdge(UIView *clip) {
 		CGFloat length = duration > 0 ? duration * AGA_SECOND : (end - start) * AGA_SECOND;
 		// nothing is drawn past the end
 		length = MAX(0, MIN(length, (end - start) * AGA_SECOND));
-		clip.frame = CGRectMake(x, 6 + row * 44.0 - _scroll, length, 36);
+		clip.frame = CGRectMake(x, 2 + row * 44.0 - _scroll, length, 36);
 		// icon and name follow the left edge of the screen while the clip is under it
 		CGFloat name = clip.nameWidth;
 		CGFloat shift = MAX(0, MIN(-x, length - name - 50));
@@ -447,16 +447,16 @@ static CGFloat AGAEdge(UIView *clip) {
 		}
 	}
 	_count = tracks.count;
-	_end.frame = CGRectMake(origin + end * AGA_SECOND, 68, 2, MAX(0, self.bounds.size.height - 68));
+	_end.frame = CGRectMake(origin + end * AGA_SECOND, 56, 2, MAX(0, self.bounds.size.height - 56));
 	// only the ruler is drawn here
-	[self setNeedsDisplayInRect:CGRectMake(0, 72, width, 10)];
+	[self setNeedsDisplayInRect:CGRectMake(0, 60, width, 10)];
 }
 
 // the ruler, a tick every third of a second
 - (void)drawRect:(CGRect)rect {
 	CGFloat origin = self.bounds.size.width / 2 - _canvas.time * AGA_SECOND;
 	[[AGAInk() colorWithAlphaComponent:0.3] setFill];
-	for (CGFloat x = origin > 0 ? origin : fmod(origin, 13); x <= MIN(self.bounds.size.width, origin + _canvas.length * AGA_SECOND); x += 13) UIRectFillUsingBlendMode(CGRectMake(x, 72, 1, 10), kCGBlendModeNormal);
+	for (CGFloat x = origin > 0 ? origin : fmod(origin, 13); x <= MIN(self.bounds.size.width, origin + _canvas.length * AGA_SECOND); x += 13) UIRectFillUsingBlendMode(CGRectMake(x, 60, 1, 10), kCGBlendModeNormal);
 }
 
 - (BOOL)scrollBy:(CGPoint)move {
