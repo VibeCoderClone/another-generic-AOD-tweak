@@ -171,7 +171,7 @@ static CGFloat AGAEdge(UIView *clip) {
 @end
 
 @implementation AGATimeline {
-	UIButton *_play, *_loop;
+	UIButton *_play, *_key;
 	__weak NSDictionary *_revealed;
 	UILabel *_clock;
 	UIView *_rows, *_head, *_dot;
@@ -210,12 +210,12 @@ static CGFloat AGAEdge(UIView *clip) {
 		_settings.accessibilityLabel = @"Settings";
 		[_settings setImage:[AGADesignIcon(@"settings", 22, UIColor.blackColor, 2) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
 		[self addSubview:_settings];
-		// temporary place for the loop switch
-		_loop = [UIButton buttonWithType:UIButtonTypeCustom];
-		_loop.accessibilityLabel = @"Loop";
-		[_loop setImage:[UIImage systemImageNamed:@"repeat"] forState:UIControlStateNormal];
-		[_loop addTarget:self action:@selector(toggleLoop) forControlEvents:UIControlEventTouchUpInside];
-		[self addSubview:_loop];
+		_key = [UIButton buttonWithType:UIButtonTypeCustom];
+		_key.tintColor = AGAInk();
+		_key.accessibilityLabel = @"Add keyframe";
+		[_key setImage:[AGADesignIcon(@"gem", 40, UIColor.blackColor, 0) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
+		[_key addTarget:self action:@selector(addKeyframe) forControlEvents:UIControlEventTouchUpInside];
+		[self addSubview:_key];
 		_clock = AGAText(self, CGRectMake(16, 20, 120, 20), @"00:00", 13, AGAInk());
 		_clock.textAlignment = NSTextAlignmentLeft;
 		_head = [UIView new];
@@ -244,10 +244,14 @@ static CGFloat AGAEdge(UIView *clip) {
 	[self update];
 }
 
-- (void)toggleLoop {
-	_canvas.theme[@"loop"] = @(![_canvas.theme[@"loop"] boolValue]);
-	[_canvas save];
-	[self update];
+// keys the selected element at the playhead, what gets keyed follows the open panel page
+- (void)addKeyframe {
+	NSMutableDictionary *element = _canvas.selected;
+	if (!element || !self.keyframeKeys) return;
+	[_momentum stop];
+	[_canvas pause];
+	for (NSString *key in self.keyframeKeys()) [_canvas addKey:key of:element];
+	[self reload];
 }
 
 - (void)reveal {
@@ -276,7 +280,7 @@ static CGFloat AGAEdge(UIView *clip) {
 	CGFloat width = self.bounds.size.width;
 	_play.frame = CGRectMake(width / 2 - 22, 8, 44, 44);
 	_settings.frame = CGRectMake(width - 56, 8, 44, 44);
-	_loop.frame = CGRectMake(width - 96, 12, 36, 36);
+	_key.frame = CGRectMake(width - 104, 8, 44, 44);
 	_head.frame = CGRectMake(width / 2 - 1, 54, 2, self.bounds.size.height - 54);
 	_dot.frame = CGRectMake(width / 2 - 6, 50, 12, 12);
 	[self update];
@@ -354,10 +358,19 @@ static CGFloat AGAEdge(UIView *clip) {
 			for (NSArray *key in track) [times addObject:key[0]];
 		}
 		for (NSNumber *time in times) {
-			UIView *gem = [[UIView alloc] initWithFrame:CGRectMake((time.doubleValue - [element[@"start"] doubleValue]) * AGA_SECOND - 3, 27, 6, 6)];
-			gem.backgroundColor = UIColor.whiteColor;
-			gem.transform = CGAffineTransformMakeRotation(M_PI_4);
-			[clip addSubview:gem];
+			UIView *gem = [[UIView alloc] initWithFrame:CGRectMake((time.doubleValue - [element[@"start"] doubleValue]) * AGA_SECOND - 6, 6, 12, 28)];
+			gem.userInteractionEnabled = NO;
+			UIBezierPath *diamond = [UIBezierPath bezierPath];
+			[diamond moveToPoint:CGPointMake(6, 0)];
+			[diamond addLineToPoint:CGPointMake(12, 14)];
+			[diamond addLineToPoint:CGPointMake(6, 28)];
+			[diamond addLineToPoint:CGPointMake(0, 14)];
+			[diamond closePath];
+			CAShapeLayer *shape = [CAShapeLayer layer];
+			shape.path = diamond.CGPath;
+			shape.fillColor = [UIColor colorWithWhite:1 alpha:0.6].CGColor;
+			[gem.layer addSublayer:shape];
+			[clip insertSubview:gem belowSubview:label];
 		}
 		[_rows addSubview:clip];
 		[_clips addObject:clip];
@@ -406,7 +419,8 @@ static CGFloat AGAEdge(UIView *clip) {
 	}
 	UIImage *wanted = _canvas.playing ? pause : play;
 	if ([_play imageForState:UIControlStateNormal] != wanted) [_play setImage:wanted forState:UIControlStateNormal];
-	_loop.tintColor = [_canvas.theme[@"loop"] boolValue] ? AGAColor(AGA_PLAYHEAD) : [AGAInk() colorWithAlphaComponent:0.35];
+	_key.enabled = _canvas.selected != nil;
+	_key.alpha = _key.enabled ? 1 : 0.35;
 	CGFloat width = self.bounds.size.width, origin = width / 2 - now * AGA_SECOND;
 	_rows.frame = CGRectMake(0, 74, width, MAX(0, self.bounds.size.height - 74));
 	_rows.clipsToBounds = YES;

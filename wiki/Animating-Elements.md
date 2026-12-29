@@ -46,20 +46,20 @@ A cubic Bézier easing curve, the same numbers as CSS `cubic-bezier`. `x1` and `
 
 | Name | Elements | Values |
 | --- | --- | --- |
-| `X_POS`, `Y_POS` | All | -1000 to 2000. Top left corner, as in the Property panel. Y grows downward |
-| `WIDTH`, `HEIGHT` | All but clock and date | 10 to 2000. Squares and circles stay equal |
-| `FONT_SIZE` | Clock, date, text | 8 to 200. A text box scales with it |
+| `X_POS`, `Y_POS` | All | Any number. Top left corner, as in the Property panel. Y grows downward |
+| `WIDTH`, `HEIGHT` | All but clock and date | 0 and up. Squares and circles stay equal |
+| `FONT_SIZE` | Clock, date, text | 0.1 and up. A text box scales with it |
 | `OPACITY` | All | 0 to 100 |
-| `ROTATION` | All | -3600 to 3600 degrees, clockwise |
+| `ROTATION` | All | Any number of degrees, clockwise |
 | `HIDDEN` | All | `true` or `false` |
 | `COLOR` | Clock, date, shape, drawing, text | `0xRRGGBB` |
-| `CORNER_RADIUS` | Shape, photo, video, GIF | 0 to 200. No effect on circles and stars |
+| `CORNER_RADIUS` | Shape, photo, video, GIF | 0 and up. No effect on circles and stars |
 | `SHAPE` | Shape | `"rect"`, `"square"`, `"circle"`, `"star"` |
-| `LINE_WIDTH` | Drawing | 1 to 40 |
+| `LINE_WIDTH` | Drawing | 0 and up |
 | `TEXT` | Text | String, up to 256 bytes |
-| `ZOOM` | Photo, video, GIF | 100 to 500 |
-| `OFFSET_X`, `OFFSET_Y` | Photo, video, GIF | -1000 to 1000 |
-| `SPEED` | Video, GIF | 25 to 200 |
+| `ZOOM` | Photo, video, GIF | 0 and up |
+| `OFFSET_X`, `OFFSET_Y` | Photo, video, GIF | Any number |
+| `SPEED` | Video, GIF | 1 and up |
 | `VOLUME` | Video | 0 to 100 |
 
 Masking cannot be scripted.

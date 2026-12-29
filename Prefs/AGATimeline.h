@@ -8,6 +8,8 @@
 @property (nonatomic, copy) void (^picked)(NSMutableDictionary *element);
 // a track is being moved up or down
 @property (nonatomic, copy) void (^lifting)(void);
+// the properties the keyframe button keys right now
+@property (nonatomic, copy) NSArray<NSString *> *(^keyframeKeys)(void);
 - (void)reload;
 - (void)update;
 // how much of the bottom the panel hides

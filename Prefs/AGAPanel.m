@@ -6,6 +6,7 @@
 #import "AGALog.h"
 
 @implementation AGAPanel {
+	__weak UIButton *_letter;
 	UIView *_page;
 	NSString *_name, *_tab, *_group, *_tool, *_colorKey, *_section;
 	NSUInteger _stop;
@@ -78,6 +79,27 @@
 
 - (void)rebuild {
 	[self show:_name];
+}
+
+- (NSArray<NSString *> *)keyframeKeys {
+	NSDictionary *element = _canvas.selected;
+	NSString *page = self.hidden ? @"select" : _name, *type = element[@"type"];
+	if (!element || [@[@"add", @"pen", @"hand", @"script"] containsObject:page]) return @[];
+	if ([type isEqual:@"audio"]) return @[@"volume", @"speed"];
+	if (AGAIsPlainNull(element)) return @[@"x", @"y", @"w", @"h"];
+	BOOL label = [type isEqual:@"time"] || [type isEqual:@"date"];
+	if ([page isEqual:@"move"]) {
+		if ([_group isEqual:@"size"]) return label ? @[@"scale"] : @[@"w", @"h", @"scale"];
+		if ([_group isEqual:@"rotate"]) return @[@"rot"];
+		if ([_group isEqual:@"skew"]) return @[@"skewX"];
+		return @[@"x", @"y", @"z"];
+	}
+	if ([page isEqual:@"edges"]) return @[[_group stringByAppendingString:@"Width"]];
+	if ([page isEqual:@"background"]) return [_group isEqual:@"offset"] ? @[@"bgX", @"bgY"] : [_group isEqual:@"radius"] ? @[@"bgRadius"] : @[@"padding"];
+	if ([page isEqual:@"blend"]) return @[@"alpha"];
+	if ([page isEqual:@"text"]) return @[@"font"];
+	if ([page isEqual:@"speed"] || [page isEqual:@"volume"]) return @[page];
+	return @[@"x", @"y", @"scale", @"rot", @"alpha"];
 }
 
 - (void)showSpecial {
@@ -156,11 +178,13 @@
 		[_canvas set:key value:@(value) of:element];
 	}
 	[_canvas setNeedsDisplay];
+	[self refreshLetter];
 }
 
 - (void)put:(NSString *)key object:(id)value {
 	_canvas.selected[key] = value;
 	[_canvas save];
+	[self refreshLetter];
 }
 
 // a labelled ruler bound to one property
@@ -277,8 +301,8 @@
 	AGACanvas *canvas = _canvas;
 	if (AGAIsPlainNull(canvas.selected)) {
 		AGAText(_page, CGRectMake(16, 24, 358, 28), @"Null", 20, UIColor.whiteColor);
-		[self ruler:CGRectMake(16, 80, 358, 90) key:@"w" format:@"Width %.0f px" min:1 max:INFINITY step:1];
-		[self ruler:CGRectMake(16, 220, 358, 90) key:@"h" format:@"Height %.0f px" min:1 max:INFINITY step:1];
+		[self ruler:CGRectMake(16, 80, 358, 90) key:@"w" format:@"Width %.0f px" min:0 max:INFINITY step:1];
+		[self ruler:CGRectMake(16, 220, 358, 90) key:@"h" format:@"Height %.0f px" min:0 max:INFINITY step:1];
 		return;
 	}
 	[self round:CGRectMake(16, 8, 44, 44) icon:@"speed" on:NO tap:^{ [weakSelf show:@"speed"]; }];
@@ -299,7 +323,7 @@
 	[self tile:CGRectMake(199, 200, 175, 64) title:@"Effects" icon:@"effects" tap:^{ [weakSelf show:@"effect"]; }];
 }
 
-- (void)buildSpeed { [self buildPlayback:@"speed" format:@"Speed %.0f%%" max:400]; }
+- (void)buildSpeed { [self buildPlayback:@"speed" format:@"Speed %.0f%%" max:INFINITY]; }
 - (void)buildVolume { [self buildPlayback:@"volume" format:@"Volume %.0f%%" max:100]; }
 
 - (void)buildPlayback:(NSString *)key format:(NSString *)format max:(double)max {
@@ -317,15 +341,27 @@
 		}
 		if (canvas.playing) weakPreview.image = [canvas blendPreviewOf:canvas.selected mode:kCGBlendModeNormal side:190];
 	}];
-	[self ruler:CGRectMake(16, 278, 358, 84) key:key format:format min:[key isEqual:@"speed"] ? 25 : 0 max:max step:[key isEqual:@"speed"] ? 5 : 1];
+	[self ruler:CGRectMake(16, 278, 358, 84) key:key format:format min:[key isEqual:@"speed"] ? 1 : 0 max:max step:[key isEqual:@"speed"] ? 5 : 1];
 }
 
 #pragma mark - Text
 
+// the "A" tile, drawn with the selected element's own look
+- (void)letter:(void (^)(void))tap {
+	_letter = [self tile:CGRectMake(16, 12, 112, 112) title:nil icon:nil tap:tap];
+	_letter.accessibilityLabel = @"A";
+	[self refreshLetter];
+}
+
+- (void)refreshLetter {
+	if (!_letter || !_canvas.selected) return;
+	[_letter setImage:[_canvas letterOf:_canvas.selected side:112] forState:UIControlStateNormal];
+}
+
 // the A tile with a heading, shared by the text sub-pages
 - (void)header:(NSString *)title about:(NSString *)about back:(NSString *)page colorKey:(NSString *)colorKey {
 	__weak __typeof__(self) weakSelf = self;
-	[self tile:CGRectMake(16, 12, 112, 112) title:@"A" icon:nil tap:^{
+	[self letter:^{
 		__typeof__(self) me = weakSelf;
 		if (colorKey) {
 			me->_colorKey = colorKey;
@@ -333,7 +369,7 @@
 		} else if ([me.canvas.selected[@"type"] isEqual:@"text"]) {
 			[me ask:@"Text" current:me.canvas.selected[@"text"] done:^(NSString *text) { [weakSelf put:@"text" object:text]; }];
 		}
-	}].titleLabel.font = AGAFont(84);
+	}];
 	AGAText(_page, CGRectMake(144, 22, 150, 26), title, 20, UIColor.whiteColor).textAlignment = NSTextAlignmentLeft;
 	AGAText(_page, CGRectMake(144, 56, 232, 56), about, 13, AGAColor(AGA_MUTED)).textAlignment = NSTextAlignmentLeft;
 	[self back:page];
@@ -342,10 +378,10 @@
 - (void)buildText {
 	__weak __typeof__(self) weakSelf = self;
 	NSMutableDictionary *element = _canvas.selected;
-	[self tile:CGRectMake(16, 12, 112, 112) title:@"A" icon:nil tap:^{
+	[self letter:^{
 		if (![weakSelf.canvas.selected[@"type"] isEqual:@"text"]) return;
 		[weakSelf ask:@"Text" current:weakSelf.canvas.selected[@"text"] done:^(NSString *text) { [weakSelf put:@"text" object:text]; }];
-	}].titleLabel.font = AGAFont(84);
+	}];
 
 	UIButton *family = [self tile:CGRectMake(144, 12, 230, 50) title:[NSString stringWithFormat:@"%@  \u2304", element[@"family"] ?: @"System"] icon:nil tap:^{}];
 	NSMutableArray *fonts = [NSMutableArray array];
@@ -364,7 +400,7 @@
 	double size = element[@"font"] ? [element[@"font"] doubleValue] : [_canvas value:@"font" of:element];
 	[self tile:CGRectMake(237, 74, 66, 50) title:[NSString stringWithFormat:@"%.0f", size * unit] icon:nil tap:^{
 		[weakSelf ask:@"Size" current:[NSString stringWithFormat:@"%.0f", size * unit] done:^(NSString *text) {
-			double value = MAX(4, text.doubleValue / unit);
+			double value = MAX(0.1, text.doubleValue / unit);
 			AGACanvas *canvas = weakSelf.canvas;
 			// the clock and date are sized by their font, text grows its box with it
 			if ([canvas.selected[@"type"] isEqual:@"text"]) {
@@ -392,12 +428,9 @@
 	AGAButton(_page, CGRectMake(150, 336, 90, 36), @"\u2190 back", nil, ^(UIButton *sender) { [weakSelf show:@"select"]; });
 }
 
-// the diamond and the column of three tools
-- (void)column:(NSArray *)names keys:(NSString *)key {
+// the column of three tools
+- (void)column:(NSArray *)names {
 	__weak __typeof__(self) weakSelf = self;
-	[self round:CGRectMake(16, 132, 44, 44) icon:@"gem" on:NO tap:^{
-		if (weakSelf.canvas.selected) [weakSelf.canvas addKey:key of:weakSelf.canvas.selected];
-	}];
 	[self pill:CGRectMake(12, 184, 52, 148)];
 	for (NSUInteger i = 0; i < names.count; i++) {
 		[self round:CGRectMake(16, 188 + i * 48, 44, 44) icon:names[i] on:[_group isEqual:names[i]] tap:^{
@@ -421,7 +454,7 @@
 	NSString *title = [_group capitalizedString], *key = [_group stringByAppendingString:@"Width"];
 	[self header:title about:[NSString stringWithFormat:@"Width of the %@. Tap A to change its color.", _group]
 		back:[_canvas.selected[@"type"] isEqual:@"shape"] ? @"select" : @"text" colorKey:[_group stringByAppendingString:@"Color"]];
-	[self column:@[@"stroke", @"outline", @"border"] keys:key];
+	[self column:@[@"stroke", @"outline", @"border"]];
 	// one box is the border, two boxes the outline
 	[self ruler:CGRectMake(84, 148, 290, 144) key:key format:@"%.1f px" min:0 max:INFINITY step:0.1];
 	[self sides:[_group stringByAppendingString:@"Inner"]];
@@ -431,7 +464,7 @@
 	if (![@[@"padding", @"offset", @"radius"] containsObject:_group]) _group = @"padding";
 	NSString *title = [_group isEqual:@"radius"] ? @"Border radius" : [_group capitalizedString];
 	[self header:title about:@"Background behind the element. Tap A to change its color." back:@"text" colorKey:@"bgColor"];
-	[self column:@[@"padding", @"offset", @"radius"] keys:[_group isEqual:@"offset"] ? @"bgX" : [_group isEqual:@"radius"] ? @"bgRadius" : @"padding"];
+	[self column:@[@"padding", @"offset", @"radius"]];
 	if ([_group isEqual:@"padding"]) {
 		[self ruler:CGRectMake(84, 148, 290, 144) key:@"padding" format:@"%.1f px" min:0 max:INFINITY step:0.1];
 		[self sides:@"bgInner"];
@@ -507,7 +540,7 @@
 	[self pill:CGRectMake(12, 174, 52, 156)];
 	AGARuler *width = [[AGARuler alloc] initWithFrame:CGRectMake(16, 184, 44, 136)];
 	width.vertical = YES;
-	width.min = 1;
+	width.min = 0;
 	width.max = INFINITY;
 	width.value = canvas.selected ? [canvas value:@"line" of:canvas.selected] : 5;
 	width.changed = ^(double value) {
@@ -850,14 +883,6 @@
 			[me rebuild];
 		}];
 	}
-	NSString *key = @{@"position": @"x", @"size": @"w", @"rotate": @"rot", @"skew": @"skewX"}[_group];
-	[self round:CGRectMake(16, 288, 44, 44) icon:@"gem" on:NO tap:^{
-		NSMutableDictionary *element = weakSelf.canvas.selected;
-		if (!element) return;
-		[weakSelf.canvas addKey:key of:element];
-		if ([key isEqual:@"x"]) [weakSelf.canvas addKey:@"y" of:element];
-		if ([key isEqual:@"w"]) [weakSelf.canvas addKey:@"h" of:element];
-	}];
 	if ([_group isEqual:@"position"]) {
 		NSArray *names = @[@"X", @"Y", @"Z"], *keys = @[@"x", @"y", @"z"];
 		NSMutableArray<UIButton *> *fields = [NSMutableArray array];
@@ -882,9 +907,9 @@
 		};
 		pad.ended = ^{ [weakSelf.canvas save]; };
 	} else if ([_group isEqual:@"size"]) {
-		[self ruler:CGRectMake(80, 76, 298, 62) key:@"w" format:@"Width %.0f px" min:1 max:INFINITY step:1];
-		[self ruler:CGRectMake(80, 176, 298, 62) key:@"h" format:@"Height %.0f px" min:1 max:INFINITY step:1];
-		[self ruler:CGRectMake(80, 276, 298, 62) key:@"scale" format:@"Scale %.0f%%" min:1 max:INFINITY step:1];
+		[self ruler:CGRectMake(80, 76, 298, 62) key:@"w" format:@"Width %.0f px" min:0 max:INFINITY step:1];
+		[self ruler:CGRectMake(80, 176, 298, 62) key:@"h" format:@"Height %.0f px" min:0 max:INFINITY step:1];
+		[self ruler:CGRectMake(80, 276, 298, 62) key:@"scale" format:@"Scale %.0f%%" min:0 max:INFINITY step:1];
 	} else if ([_group isEqual:@"rotate"]) {
 		UILabel *label = AGAText(_page, CGRectMake(80, 90, 298, 50), [NSString stringWithFormat:@"%.0f\u00b0", [self number:@"rot"]], 36, UIColor.whiteColor);
 		AGADial *dial = [[AGADial alloc] initWithFrame:CGRectMake(72, 150, 312, 180)];

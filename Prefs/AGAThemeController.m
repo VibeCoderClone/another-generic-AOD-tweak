@@ -102,6 +102,10 @@ static const CGFloat AGAPanelWide = 500;
 
 	_timeline = [AGATimeline new];
 	_timeline.canvas = _canvas;
+	_timeline.keyframeKeys = ^NSArray<NSString *> *{
+		__typeof__(self) me = weakSelf;
+		return me ? [me->_panel keyframeKeys] : @[];
+	};
 	_timeline.picked = ^(NSMutableDictionary *element) { [weakSelf select:element]; };
 	_timeline.settings.menu = [self settingsMenu];
 	_timeline.settings.showsMenuAsPrimaryAction = YES;
@@ -227,7 +231,11 @@ static const CGFloat AGAPanelWide = 500;
 	UIAction *(^action)(NSString *, void (^)(void)) = ^(NSString *title, void (^run)(void)) {
 		return [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *ignored) { run(); }];
 	};
+	BOOL loops = [_canvas.theme[@"loop"] boolValue];
+	UIAction *loop = action(@"Loop playback", ^{ [weakSelf setSetting:@"loop" value:loops ? nil : @YES]; });
+	loop.state = loops ? UIMenuElementStateOn : UIMenuElementStateOff;
 	return [UIMenu menuWithChildren:@[
+		loop,
 		[self lengthMenu],
 		[self viewMenu],
 		action(@"Properties", ^{ [AGAInspector presentFrom:weakSelf canvas:canvas]; }),
@@ -362,7 +370,8 @@ static const CGFloat AGAPanelWide = 500;
 	CGFloat top = safe.top + 52, height = _full ? size.height - top - safe.bottom - 52 : MAX(220, size.height * share);
 	// but the preview stays clear of an open panel
 	// on the select page, also leave room for the time, the ruler and one track
-	CGFloat page = _panel.pageHeight, track = page < 380 ? 118 : 0;
+	// taller pages still leave the transport row, for the keyframe button
+	CGFloat page = _panel.pageHeight, track = page < 380 ? 118 : [_panel keyframeKeys].count ? 56 : 0;
 	if (!_full && !_panel.hidden) height = MIN(height, MAX(180, size.height - top - safe.bottom - panelWidth / 390 * page - track));
 	_stage.frame = CGRectMake(0, top, size.width, height);
 	_timeline.frame = CGRectMake(0, top + height, size.width, MAX(0, size.height - top - height));

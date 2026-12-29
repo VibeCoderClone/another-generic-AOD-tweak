@@ -79,13 +79,13 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		[groups addObject:@[@"Canvas", @[AGAAction(@"Reset clock and date", @"reset")]]];
 	} else if (AGAIsPlainNull(element)) {
 		self.title = AGAName(element);
-		[groups addObject:@[@"Size", @[AGANumber(@"Width", @"w", 1, 1e15, 1), AGANumber(@"Height", @"h", 1, 1e15, 1)]]];
+		[groups addObject:@[@"Size", @[AGANumber(@"Width", @"w", 0, 1e15, 1), AGANumber(@"Height", @"h", 0, 1e15, 1)]]];
 		[groups addObject:@[@"Order", @[AGAAction(@"Bring forward", @"up"), AGAAction(@"Send backward", @"down"), AGAAction(@"Duplicate", @"copy"), AGAAction(@"Delete", @"delete")]]];
 	} else {
 		self.title = AGAName(element);
 		[groups addObject:@[@"Position", @[AGANumber(@"X", @"x", -1e15, 1e15, 1), AGANumber(@"Y", @"y", -1e15, 1e15, 1)]]];
-		if (label) [groups addObject:@[@"Size", @[AGANumber(@"Font size", @"font", 1, 1e15, 1)]]];
-		else [groups addObject:@[@"Size", @[AGANumber(@"Width", @"w", 1, 1e15, 1), AGANumber(@"Height", @"h", 1, 1e15, 1)]]];
+		if (label) [groups addObject:@[@"Size", @[AGANumber(@"Font size", @"font", 0.1, 1e15, 1)]]];
+		else [groups addObject:@[@"Size", @[AGANumber(@"Width", @"w", 0, 1e15, 1), AGANumber(@"Height", @"h", 0, 1e15, 1)]]];
 		NSMutableArray *look = [NSMutableArray arrayWithArray:@[@{@"title": @"Hide element", @"toggle": @"hidden"}, @{@"title": @"Lock element", @"toggle": @"locked"}, AGANumber(@"Opacity %", @"alpha", 0, 100, 5), AGANumber(@"Rotation °", @"rot", -1e15, 1e15, 5)]];
 		BOOL round = [element[@"shape"] isEqual:@"circle"] || [element[@"shape"] isEqual:@"star"];
 		if (([type isEqual:@"shape"] && !round) || [type isEqual:@"picture"]) [look addObject:AGANumber(@"Corner radius", @"radius", 0, 1e15, 2)];
@@ -97,10 +97,10 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 			for (NSUInteger i = 0; i < names.count; i++) [colors addObject:@{@"title": names[i], @"color": values[i]}];
 			[groups addObject:@[@"Color", colors]];
 		}
-		if ([type isEqual:@"text"]) [groups addObject:@[@"Text", @[AGAAction(@"Edit text", @"text"), AGANumber(@"Font size", @"font", 1, 1e15, 1)]]];
-		if ([type isEqual:@"pen"]) [groups addObject:@[@"Stroke", @[AGANumber(@"Line width", @"line", 1, 1e15, 1)]]];
+		if ([type isEqual:@"text"]) [groups addObject:@[@"Text", @[AGAAction(@"Edit text", @"text"), AGANumber(@"Font size", @"font", 0.1, 1e15, 1)]]];
+		if ([type isEqual:@"pen"]) [groups addObject:@[@"Stroke", @[AGANumber(@"Line width", @"line", 0, 1e15, 1)]]];
 		if ([type isEqual:@"picture"]) {
-			[groups addObject:@[@"Zoom inside frame", @[AGANumber(@"Zoom %", @"zoom", 1, 1e15, 10), AGANumber(@"Offset X", @"panX", -1e15, 1e15, 5), AGANumber(@"Offset Y", @"panY", -1e15, 1e15, 5)]]];
+			[groups addObject:@[@"Zoom inside frame", @[AGANumber(@"Zoom %", @"zoom", 0, 1e15, 10), AGANumber(@"Offset X", @"panX", -1e15, 1e15, 5), AGANumber(@"Offset Y", @"panY", -1e15, 1e15, 5)]]];
 			if (element[@"media"]) {
 				NSMutableArray *playback = [NSMutableArray arrayWithObject:AGANumber(@"Speed %", @"speed", 1, 1e15, 25)];
 				if ([element[@"kind"] isEqual:@"video"]) [playback addObject:@{@"title": @"Volume", @"slider": @"volume"}];
@@ -117,8 +117,6 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		BOOL bottom = [_canvas.elements indexOfObjectIdenticalTo:(NSMutableDictionary *)element] == 0;
 		[groups addObject:@[@"Masking", @[bottom ? @{@"title": @"Clip to layer below", @"detail": @"No layer below"} : @{@"title": @"Clip to layer below", @"toggle": @"clip"}],
 			@"Shows this layer only inside the shape of the layer under it."]];
-		// the keyframe system is not built yet, this is where it goes
-		[groups addObject:@[@"Animation", @[@{@"title": @"Keyframes", @"detail": @"Coming soon"}]]];
 		[groups addObject:@[@"Script", @[AGAAction(@"Edit and run script", @"script")], @"Lua, for this element only. Runs from here, or by itself on the AOD with a trigger."]];
 		[groups addObject:@[@"Order", @[AGAAction(@"Bring forward", @"up"), AGAAction(@"Send backward", @"down"), AGAAction(@"Duplicate", @"copy"), AGAAction(@"Delete", @"delete")]]];
 	}

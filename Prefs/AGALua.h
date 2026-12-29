@@ -1,22 +1,23 @@
+#include <math.h>
 #include <stddef.h>
 
 // What element.property.set() can change: Lua name, element key, lowest, highest.
 // X, Y, width and height are the numbers the Property panel shows. Masking is left out
 #define AGA_PROPERTIES(P) \
-	P(X_POS, "x", -1e9, 1e9) \
-	P(Y_POS, "y", -1e9, 1e9) \
-	P(WIDTH, "w", 1, 1e15) \
-	P(HEIGHT, "h", 1, 1e15) \
-	P(FONT_SIZE, "font", 1, 1e15) \
+	P(X_POS, "x", -HUGE_VAL, HUGE_VAL) \
+	P(Y_POS, "y", -HUGE_VAL, HUGE_VAL) \
+	P(WIDTH, "w", 0, HUGE_VAL) \
+	P(HEIGHT, "h", 0, HUGE_VAL) \
+	P(FONT_SIZE, "font", 0.1, HUGE_VAL) \
 	P(OPACITY, "alpha", 0, 100) \
-	P(ROTATION, "rot", -1e9, 1e9) \
-	P(CORNER_RADIUS, "radius", 0, 1e15) \
+	P(ROTATION, "rot", -HUGE_VAL, HUGE_VAL) \
+	P(CORNER_RADIUS, "radius", 0, HUGE_VAL) \
 	P(COLOR, "color", 0, 0xffffff) \
-	P(LINE_WIDTH, "line", 1, 1e15) \
-	P(ZOOM, "zoom", 1, 1e15) \
-	P(OFFSET_X, "panX", -1e9, 1e9) \
-	P(OFFSET_Y, "panY", -1e9, 1e9) \
-	P(SPEED, "speed", 1, 1e15) \
+	P(LINE_WIDTH, "line", 0, HUGE_VAL) \
+	P(ZOOM, "zoom", 0, HUGE_VAL) \
+	P(OFFSET_X, "panX", -HUGE_VAL, HUGE_VAL) \
+	P(OFFSET_Y, "panY", -HUGE_VAL, HUGE_VAL) \
+	P(SPEED, "speed", 1, HUGE_VAL) \
 	P(VOLUME, "volume", 0, 100) \
 	P(HIDDEN, "hidden", 0, 1) \
 	P(TEXT, "text", 0, 0) \

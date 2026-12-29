@@ -1276,6 +1276,24 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	}];
 }
 
+- (UIImage *)letterOf:(NSDictionary *)element side:(CGFloat)side {
+	NSMutableDictionary *letter = [element mutableCopy];
+	// the values as they are at the playhead
+	for (NSString *key in @[@"strokeWidth", @"borderWidth", @"outlineWidth", @"padding", @"bgX", @"bgY", @"bgRadius", @"fillAlpha"]) {
+		if (element[key] || element[@"keys"][key]) letter[key] = @([self value:key of:element]);
+	}
+	letter[@"color"] = @([self value:@"color" of:element]);
+	[letter removeObjectsForKeys:@[@"keys", @"overflow"]];
+	letter[@"type"] = @"text";
+	letter[@"text"] = @"A";
+	letter[@"font"] = @(side * 0.7);
+	CGSize size = [@"A" sizeWithAttributes:@{NSFontAttributeName: [self fontOf:letter size:side * 0.7]}];
+	CGRect bounds = CGRectMake((side - ceil(size.width) - 2) / 2, (side - ceil(size.height)) / 2, ceil(size.width) + 2, ceil(size.height));
+	return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+		[self drawElement:letter in:bounds];
+	}];
+}
+
 - (void)drawElement:(NSDictionary *)element in:(CGRect)bounds {
 	CGContextRef context = UIGraphicsGetCurrentContext();
 	NSString *effect = element[@"effect"];
@@ -1669,7 +1687,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		if (_resizing) {
 			// measure the drag along the element's own sides
 			CGPoint local = CGPointApplyAffineTransform(CGPointMake(dx, dy), CGAffineTransformMakeRotation(-[self value:@"rot" of:_selected] * M_PI / 180));
-			frame.size = CGSizeMake(MAX(30, frame.size.width + local.x), MAX(30, frame.size.height + local.y));
+			frame.size = CGSizeMake(MAX(1, frame.size.width + local.x), MAX(1, frame.size.height + local.y));
 			if (AGALocksAspect(_selected)) frame.size.width = frame.size.height = MAX(frame.size.width, frame.size.height);
 		} else if (![self flag:@"locked" of:_selected]) {
 			frame = CGRectOffset(frame, dx, dy);

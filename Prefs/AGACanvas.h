@@ -67,6 +67,8 @@ static inline BOOL AGAIsPlainNull(NSDictionary *element) {
 // drops everything animate:of: changed
 - (void)clearAnimations;
 - (void)removeSelected;
+// a capital A in the element's font, colour and effects, on a clear square
+- (UIImage *)letterOf:(NSDictionary *)element side:(CGFloat)side;
 - (void)duplicateSelected;
 - (void)moveSelected:(NSInteger)step;
 // YES when the layer is an invisible mask for another one

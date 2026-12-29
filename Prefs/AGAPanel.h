@@ -15,6 +15,8 @@
 // the current page's height on the 390 wide design grid
 - (CGFloat)pageHeight;
 - (void)dismiss;
+// what a keyframe should hold on the current page, empty when there is nothing to key
+- (NSArray<NSString *> *)keyframeKeys;
 // the page that suits the selected element
 - (void)showSpecial;
 @end
