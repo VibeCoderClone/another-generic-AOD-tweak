@@ -12,6 +12,8 @@
 @property (nonatomic, copy) void (^stepAside)(double seconds);
 // "add", "select", "text", "script", "pen"
 - (void)show:(NSString *)page;
+// the current page's height on the 390 wide design grid
+- (CGFloat)pageHeight;
 - (void)dismiss;
 // the page that suits the selected element
 - (void)showSpecial;

@@ -400,7 +400,11 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 - (BOOL)onAir:(NSDictionary *)element {
 	double start = [element[@"start"] doubleValue], duration = [element[@"duration"] doubleValue];
 	// what reaches the end of the timeline stays on the last frame, or it would vanish from the AOD
-	return _time >= start && (duration <= 0 || _time < start + duration || (_time >= self.length && start + duration >= self.length - 0.001));
+	if (_time < start) return NO;
+	if (duration <= 0 || _time < start + duration) return YES;
+	// length walks every element, so it is only asked for once a clip is over
+	double length = self.length;
+	return _time >= length && start + duration >= length - 0.001;
 }
 
 - (BOOL)timed {
@@ -476,8 +480,15 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 - (void)tick:(CADisplayLink *)link {
 	double next = _last ? _time + link.timestamp - _last : _time;
 	_last = link.timestamp;
+	double length = self.length;
+	if (next >= length && [_theme[@"loop"] boolValue] && length > 0) {
+		// round again, taking sound and video back with it
+		self.time = fmod(next, length);
+		[self syncMedia];
+		return;
+	}
 	// stop at the end of the timeline
-	if (next >= self.length) [self pause];
+	if (next >= length) [self pause];
 	self.time = next;
 }
 

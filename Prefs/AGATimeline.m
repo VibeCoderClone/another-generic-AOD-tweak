@@ -12,6 +12,8 @@
 @property (nonatomic, strong) UIImageView *icon;
 @property (nonatomic, strong) UILabel *label;
 @property (nonatomic, strong) UIView *wave;
+// measured once, update runs on every frame
+@property (nonatomic) CGFloat nameWidth;
 @end
 @implementation AGAClip
 @end
@@ -163,7 +165,8 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 @end
 
 @implementation AGATimeline {
-	UIButton *_play;
+	UIButton *_play, *_loop;
+	__weak NSDictionary *_revealed;
 	UILabel *_clock;
 	UIView *_rows, *_head, *_dot;
 	NSMutableArray<AGAClip *> *_clips;
@@ -198,6 +201,12 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 		_settings.accessibilityLabel = @"Settings";
 		[_settings setImage:[AGADesignIcon(@"settings", 22, UIColor.blackColor, 2) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
 		[self addSubview:_settings];
+		// temporary place for the loop switch
+		_loop = [UIButton buttonWithType:UIButtonTypeCustom];
+		_loop.accessibilityLabel = @"Loop";
+		[_loop setImage:[UIImage systemImageNamed:@"repeat"] forState:UIControlStateNormal];
+		[_loop addTarget:self action:@selector(toggleLoop) forControlEvents:UIControlEventTouchUpInside];
+		[self addSubview:_loop];
 		_clock = AGAText(self, CGRectMake(16, 24, 120, 20), @"00:00", 13, AGAInk());
 		_clock.textAlignment = NSTextAlignmentLeft;
 		_head = [UIView new];
@@ -226,11 +235,39 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 	[self update];
 }
 
+- (void)toggleLoop {
+	_canvas.theme[@"loop"] = @(![_canvas.theme[@"loop"] boolValue]);
+	[_canvas save];
+	[self update];
+}
+
+- (void)reveal {
+	NSDictionary *selected = _canvas.selected;
+	if (!selected) {
+		_revealed = nil;
+		if (self.covered <= 0 && _scroll > 0) [self scrollBy:CGPointZero];
+		return;
+	}
+	if (selected == _revealed || self.covered <= 0) return;
+	for (AGAClip *clip in _clips) {
+		if (clip.element != selected) continue;
+		_revealed = selected;
+		[_momentum stop];
+		// its row goes to the top, the only one the panel leaves in sight
+		_scroll = MAX(0, round((clip.frame.origin.y - 6 + _scroll) / 44) * 44);
+		// and the playhead to its start, if none of it is on screen
+		if (CGRectGetMaxX(clip.frame) <= 0 || CGRectGetMinX(clip.frame) >= self.bounds.size.width) _canvas.time = [selected[@"start"] doubleValue];
+		[self update];
+		return;
+	}
+}
+
 - (void)layoutSubviews {
 	[super layoutSubviews];
 	CGFloat width = self.bounds.size.width;
 	_play.frame = CGRectMake(width / 2 - 22, 12, 44, 44);
 	_settings.frame = CGRectMake(width - 56, 12, 44, 44);
+	_loop.frame = CGRectMake(width - 96, 16, 36, 36);
 	_head.frame = CGRectMake(width / 2 - 1, 66, 2, self.bounds.size.height - 66);
 	_dot.frame = CGRectMake(width / 2 - 6, 62, 12, 12);
 	[self update];
@@ -271,6 +308,7 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 		UILabel *label = AGAText(clip, CGRectMake(40, 8, 160, 20), name, 13, UIColor.whiteColor);
 		clip.icon = icon;
 		clip.label = label;
+		clip.nameWidth = MIN(160, ceil(label.intrinsicContentSize.width));
 		label.textAlignment = NSTextAlignmentLeft;
 		label.numberOfLines = 1;
 		clip.accessibilityLabel = name;
@@ -309,7 +347,8 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 }
 
 - (void)update {
-	int seconds = (int)_canvas.time, total = (int)ceil(_canvas.length);
+	double now = _canvas.time, end = _canvas.length;
+	int seconds = (int)now, total = (int)ceil(end);
 	_clock.text = [NSString stringWithFormat:@"%02d:%02d / %02d:%02d", seconds / 60, seconds % 60, total / 60, total % 60];
 	// drawn once, this runs on every frame of a scroll
 	static UIImage *play, *pause;
@@ -317,8 +356,10 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 		play = [AGADesignIcon(@"play", 20, UIColor.blackColor, 0) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 		pause = [UIImage systemImageNamed:@"pause.fill"];
 	}
-	[_play setImage:_canvas.playing ? pause : play forState:UIControlStateNormal];
-	CGFloat width = self.bounds.size.width, origin = width / 2 - _canvas.time * AGA_SECOND;
+	UIImage *wanted = _canvas.playing ? pause : play;
+	if ([_play imageForState:UIControlStateNormal] != wanted) [_play setImage:wanted forState:UIControlStateNormal];
+	_loop.tintColor = [_canvas.theme[@"loop"] boolValue] ? AGAColor(AGA_PLAYHEAD) : [AGAInk() colorWithAlphaComponent:0.35];
+	CGFloat width = self.bounds.size.width, origin = width / 2 - now * AGA_SECOND;
 	_rows.frame = CGRectMake(0, 92, width, MAX(0, self.bounds.size.height - 92));
 	_rows.clipsToBounds = YES;
 	// the two halves of a split share a track, and so a row
@@ -333,27 +374,33 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 		double start = [clip.element[@"start"] doubleValue], duration = [clip.element[@"duration"] doubleValue];
 		CGFloat x = origin + start * AGA_SECOND;
 		// no duration runs to the end of the timeline
-		CGFloat length = duration > 0 ? duration * AGA_SECOND : (_canvas.length - start) * AGA_SECOND;
+		CGFloat length = duration > 0 ? duration * AGA_SECOND : (end - start) * AGA_SECOND;
 		// nothing is drawn past the end
-		length = MAX(0, MIN(length, (_canvas.length - start) * AGA_SECOND));
+		length = MAX(0, MIN(length, (end - start) * AGA_SECOND));
 		clip.frame = CGRectMake(x, 6 + row * 44.0 - _scroll, length, 36);
 		// icon and name follow the left edge of the screen while the clip is under it
-		CGFloat name = MIN(160, ceil(clip.label.intrinsicContentSize.width));
+		CGFloat name = clip.nameWidth;
 		CGFloat shift = MAX(0, MIN(-x, length - name - 50));
 		clip.icon.frame = CGRectMake(10 + shift, 10, 16, 16);
 		clip.label.frame = CGRectMake(40 + shift, 8, name, 20);
 		if (clip.wave) {
 			AGAWave *wave = (AGAWave *)clip.wave;
 			CGFloat from = MAX(0, -x), to = MIN(length, width - x);
-			wave.frame = CGRectMake(from, 0, MAX(0, to - from), 36);
-			wave.offset = from;
-			wave.speed = [_canvas value:@"speed" of:clip.element];
-			[wave setNeedsDisplay];
+			CGRect seen = CGRectMake(from, 0, MAX(0, to - from), 36);
+			double speed = [_canvas value:@"speed" of:clip.element];
+			// only redrawn when what it shows has changed
+			if (!CGRectEqualToRect(wave.frame, seen) || wave.speed != speed) {
+				wave.frame = seen;
+				wave.offset = from;
+				wave.speed = speed;
+				[wave setNeedsDisplay];
+			}
 		}
 	}
 	_count = tracks.count;
-	_end.frame = CGRectMake(origin + _canvas.length * AGA_SECOND, 68, 2, MAX(0, self.bounds.size.height - 68));
-	[self setNeedsDisplay];
+	_end.frame = CGRectMake(origin + end * AGA_SECOND, 68, 2, MAX(0, self.bounds.size.height - 68));
+	// only the ruler is drawn here
+	[self setNeedsDisplayInRect:CGRectMake(0, 72, width, 10)];
 }
 
 // the ruler, a tick every third of a second
@@ -366,7 +413,9 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 - (BOOL)scrollBy:(CGPoint)move {
 	CGFloat scroll = _scroll;
 	double time = _canvas.time;
-	_scroll = MIN(MAX(0, _count * 44.0 - _rows.bounds.size.height + 90), MAX(0, _scroll - move.y));
+	// with the panel open any row can be brought to the top
+	double most = self.covered > 0 ? (_count ? (_count - 1) * 44.0 : 0) : MAX(0, _count * 44.0 - _rows.bounds.size.height + 90);
+	_scroll = MIN(most, MAX(0, _scroll - move.y));
 	// setting the time redraws everything, so only when it changes
 	if (move.x) _canvas.time = time - move.x / AGA_SECOND;
 	else [self update];

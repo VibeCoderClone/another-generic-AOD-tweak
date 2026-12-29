@@ -341,20 +341,24 @@ static const CGFloat AGAPanelWide = 500;
 	CGFloat share = design.height > design.width ? 0.44 : 0.28;
 	CGFloat top = safe.top + 52, height = _full ? size.height - top - safe.bottom - 52 : MAX(220, size.height * share);
 	// but the preview stays clear of an open panel
-	if (!_full && !_panel.hidden) height = MIN(height, MAX(180, size.height - top - safe.bottom - panelWidth / 390 * 380));
+	// on the select page, also leave room for the time, the ruler and one track
+	CGFloat page = _panel.pageHeight, track = page < 380 ? 140 : 0;
+	if (!_full && !_panel.hidden) height = MIN(height, MAX(180, size.height - top - safe.bottom - panelWidth / 390 * page - track));
 	_stage.frame = CGRectMake(0, top, size.width, height);
 	_timeline.frame = CGRectMake(0, top + height, size.width, MAX(0, size.height - top - height));
 	_timeline.hidden = _add.hidden = _full;
 	_shrink.hidden = !_full;
 	_shrink.frame = CGRectMake(size.width / 2 - 80, size.height - safe.bottom - 48, 160, 44);
 	_add.frame = CGRectMake(20, size.height - MAX(safe.bottom, 20) - 56, 56, 56);
-	CGFloat width = panelWidth, tall = width / 390 * 380;
+	CGFloat width = panelWidth, tall = width / 390 * page;
 	// the background still reaches the bottom edge, only the controls move above the home indicator
 	CGFloat inset = _keyboard > 0 ? 0 : safe.bottom;
 	// bounds and center, because a frame can't be set while the opening animation transforms the panel
 	_panel.bounds = CGRectMake(0, 0, width, tall + inset);
 	_panel.center = CGPointMake(size.width / 2, size.height - _keyboard - (tall + inset) / 2);
 	[self applyZoom];
+	_timeline.covered = _panel.hidden ? 0 : tall + inset;
+	[_timeline reveal];
 }
 
 #pragma mark - Importing

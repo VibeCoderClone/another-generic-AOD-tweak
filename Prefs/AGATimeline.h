@@ -8,4 +8,8 @@
 @property (nonatomic, copy) void (^picked)(NSMutableDictionary *element);
 - (void)reload;
 - (void)update;
+// how much of the bottom the panel hides
+@property (nonatomic) CGFloat covered;
+// scrolls to the selected element's track, once for each new selection
+- (void)reveal;
 @end

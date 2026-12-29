@@ -30,9 +30,14 @@
 	[super layoutSubviews];
 	CGFloat scale = self.bounds.size.width / 390;
 	_page.transform = CGAffineTransformIdentity;
-	_page.bounds = CGRectMake(0, 0, 390, 380);
-	_page.center = CGPointMake(195 * scale, 190 * scale);
+	_page.bounds = CGRectMake(0, 0, 390, self.pageHeight);
+	_page.center = CGPointMake(195 * scale, self.pageHeight / 2 * scale);
 	_page.transform = CGAffineTransformMakeScale(scale, scale);
+}
+
+// the select page is short, so the selected track shows above it
+- (CGFloat)pageHeight {
+	return [_name isEqual:@"select"] && !AGAIsPlainNull(_canvas.selected) ? 272 : 380;
 }
 
 - (void)show:(NSString *)page {
@@ -54,6 +59,7 @@
 	SEL builder = NSSelectorFromString(builders[page] ?: @"buildSelect");
 	((void (*)(id, SEL))[self methodForSelector:builder])(self, builder);
 	[self setNeedsLayout];
+	[self.superview setNeedsLayout];
 	// only when it was closed, changing pages stays instant
 	if (!opening) return;
 	// further than the panel is tall, it may not have been laid out yet
@@ -275,22 +281,22 @@
 		[self ruler:CGRectMake(16, 220, 358, 90) key:@"h" format:@"Height %.0f px" min:1 max:INFINITY step:1];
 		return;
 	}
-	[self round:CGRectMake(16, 16, 44, 44) icon:@"speed" on:NO tap:^{ [weakSelf show:@"speed"]; }];
+	[self round:CGRectMake(16, 8, 44, 44) icon:@"speed" on:NO tap:^{ [weakSelf show:@"speed"]; }];
 	NSArray *trims = @[@"split-left", @"split", @"split-right"];
 	for (NSUInteger i = 0; i < 3; i++) {
-		UIButton *button = [self tile:CGRectMake(68 + i * 86, 16, 82, 44) title:nil icon:trims[i] tap:^{
+		UIButton *button = [self tile:CGRectMake(68 + i * 86, 8, 82, 44) title:nil icon:trims[i] tap:^{
 			if (i == 1) [canvas splitSelected];
 			else [canvas trimSelected:i == 0];
 		}];
 		button.layer.cornerRadius = 12;
 	}
-	[self round:CGRectMake(330, 16, 44, 44) icon:@"volume" on:NO tap:^{ [weakSelf show:@"volume"]; }];
-	[self tile:CGRectMake(16, 72, 175, 99) title:@"Color & Fill" icon:@"fill" tap:^{ [weakSelf show:@"color"]; }];
-	[self tile:CGRectMake(199, 72, 175, 99) title:@"Blending & Opacity" icon:@"blend" tap:^{ [weakSelf show:@"blend"]; }];
-	[self tile:CGRectMake(16, 179, 175, 98) title:@"Move & Transform" icon:@"move" tap:^{ [weakSelf show:@"move"]; }];
-	[self tile:CGRectMake(199, 179, 175, 98) title:@"Special Select" icon:@"special" tap:^{ [weakSelf showSpecial]; }];
-	[self tile:CGRectMake(16, 285, 175, 80) title:@"Presets" icon:@"presets" tap:^{ [weakSelf show:@"presets"]; }];
-	[self tile:CGRectMake(199, 285, 175, 80) title:@"Effects" icon:@"effects" tap:^{ [weakSelf show:@"effect"]; }];
+	[self round:CGRectMake(330, 8, 44, 44) icon:@"volume" on:NO tap:^{ [weakSelf show:@"volume"]; }];
+	[self tile:CGRectMake(16, 60, 175, 64) title:@"Color & Fill" icon:@"fill" tap:^{ [weakSelf show:@"color"]; }];
+	[self tile:CGRectMake(199, 60, 175, 64) title:@"Blending & Opacity" icon:@"blend" tap:^{ [weakSelf show:@"blend"]; }];
+	[self tile:CGRectMake(16, 130, 175, 64) title:@"Move & Transform" icon:@"move" tap:^{ [weakSelf show:@"move"]; }];
+	[self tile:CGRectMake(199, 130, 175, 64) title:@"Special Select" icon:@"special" tap:^{ [weakSelf showSpecial]; }];
+	[self tile:CGRectMake(16, 200, 175, 64) title:@"Presets" icon:@"presets" tap:^{ [weakSelf show:@"presets"]; }];
+	[self tile:CGRectMake(199, 200, 175, 64) title:@"Effects" icon:@"effects" tap:^{ [weakSelf show:@"effect"]; }];
 }
 
 - (void)buildSpeed { [self buildPlayback:@"speed" format:@"Speed %.0f%%" max:400]; }
