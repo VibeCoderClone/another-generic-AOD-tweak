@@ -455,7 +455,6 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (void)removeKeysAt:(double)time of:(NSMutableDictionary *)element {
-	double before = self.length;
 	NSMutableDictionary *keys = [NSMutableDictionary dictionaryWithDictionary:element[@"keys"] ?: @{}];
 	for (NSString *key in keys.allKeys) {
 		NSArray<NSArray *> *old = keys[key];
@@ -473,9 +472,6 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	}
 	if (keys.count) element[@"keys"] = [keys copy];
 	else [element removeObjectForKey:@"keys"];
-	// on Auto the last keyframe can be what holds the timeline open, and removing it
-	// must not cut the tracks short
-	if (![_theme[@"length"] doubleValue] && self.length < before - 0.001) _theme[@"length"] = @(ceil(before * 10 - 0.001) / 10);
 	[self save];
 }
 
@@ -497,7 +493,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (double)length {
-	double manual = [_theme[@"length"] doubleValue], end = 0;
+	double manual = [_theme[@"length"] doubleValue], end = 0, last = 0;
 	if (manual > 0) return manual;
 	for (NSDictionary *element in _elements) {
 		double start = [element[@"start"] doubleValue], duration = [element[@"duration"] doubleValue];
@@ -513,10 +509,11 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		}
 		if (duration > 0) end = MAX(end, start + duration);
 		for (NSArray *track in [element[@"keys"] allValues]) {
-			for (NSArray *key in track) end = MAX(end, [key[0] doubleValue]);
+			for (NSArray *key in track) last = MAX(last, [key[0] doubleValue]);
 		}
 	}
-	return end > 0 ? end : 10;
+	// keyframes never shorten anything, one past the end only makes it longer
+	return MAX(end > 0 ? end : 10, last);
 }
 
 - (void)setTime:(double)time {
