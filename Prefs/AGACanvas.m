@@ -440,6 +440,43 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	[self save];
 }
 
+- (NSNumber *)keyTimeOf:(NSDictionary *)element within:(double)tolerance {
+	NSNumber *nearest = nil;
+	double best = tolerance;
+	for (NSArray<NSArray *> *track in [element[@"keys"] allValues]) {
+		for (NSArray *frame in track) {
+			double away = fabs([frame[0] doubleValue] - _time);
+			if (away > best) continue;
+			best = away;
+			nearest = frame[0];
+		}
+	}
+	return nearest;
+}
+
+- (void)removeKeysAt:(double)time of:(NSMutableDictionary *)element {
+	NSMutableDictionary *keys = [NSMutableDictionary dictionaryWithDictionary:element[@"keys"] ?: @{}];
+	for (NSString *key in keys.allKeys) {
+		NSArray<NSArray *> *old = keys[key];
+		NSMutableArray *track = [NSMutableArray array];
+		for (NSArray *frame in old) {
+			if (fabs([frame[0] doubleValue] - time) >= 0.05) [track addObject:frame];
+		}
+		if (track.count) {
+			keys[key] = [track copy];
+		} else {
+			// the last one: the element keeps that value instead of jumping back
+			if (old.count) element[key] = old.lastObject[1];
+			[keys removeObjectForKey:key];
+		}
+	}
+	if (keys.count) element[@"keys"] = [keys copy];
+	else [element removeObjectForKey:@"keys"];
+	[self save];
+	// the timeline may have become shorter
+	self.time = _time;
+}
+
 - (BOOL)onAir:(NSDictionary *)element {
 	double start = [element[@"start"] doubleValue], duration = [element[@"duration"] doubleValue];
 	// what reaches the end of the timeline stays on the last frame, or it would vanish from the AOD

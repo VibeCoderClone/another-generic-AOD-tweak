@@ -267,6 +267,7 @@ static BOOL AGAImport(NSURL *url, NSError **error) {
 	NSString *name = [package[@"name"] isKindOfClass:NSString.class] ? package[@"name"] : @"Imported theme";
 	NSString *about = [package[@"description"] isKindOfClass:NSString.class] ? package[@"description"] : @"";
 	NSMutableDictionary *theme = [@{@"id": NSUUID.UUID.UUIDString, @"name": name, @"description": about, @"data": data} mutableCopy];
+	if ([package[@"author"] isKindOfClass:NSString.class]) theme[@"author"] = package[@"author"];
 	if ([package[@"icon"] isKindOfClass:NSData.class]) theme[@"icon"] = package[@"icon"];
 	AGASet(@"themes", [AGAThemes() arrayByAddingObject:theme]);
 	return YES;
@@ -293,12 +294,12 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 
 @interface AGANewTheme : UIViewController <PHPickerViewControllerDelegate>
 @property (nonatomic, copy) void (^create)(NSDictionary *theme);
-// the theme whose name, description and icon are edited, nil to make a new one
+// the theme whose name, description, author and icon are edited, nil to make a new one
 @property (nonatomic, copy) NSDictionary *theme;
 @end
 
 @implementation AGANewTheme {
-	UITextField *_name, *_about;
+	UITextField *_name, *_about, *_author;
 	UIImageView *_preview;
 	UILabel *_file;
 	NSData *_icon;
@@ -326,6 +327,7 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 	self.view.tintColor = AGAColor(AGA_TEXT);
 	_name = [self field:@"Project name"];
 	_about = [self field:@"Description"];
+	_author = [self field:@"Author"];
 
 	_preview = [[UIImageView alloc] initWithImage:[AGAIcon(@"picture", 34, AGAColor(AGA_TEXT), 1.6) imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal]];
 	_preview.contentMode = UIViewContentModeCenter;
@@ -355,6 +357,7 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 	if (self.theme) {
 		_name.text = self.theme[@"name"];
 		_about.text = self.theme[@"description"];
+		_author.text = self.theme[@"author"];
 		_icon = self.theme[@"icon"];
 		if (_icon) {
 			_preview.contentMode = UIViewContentModeScaleAspectFill;
@@ -364,11 +367,12 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 		[done setTitle:@"Save" forState:UIControlStateNormal];
 	}
 
-	UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[[self caption:@"Project name"], _name, [self caption:@"Description"], _about, icon, done]];
+	UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[[self caption:@"Project name"], _name, [self caption:@"Description"], _about, [self caption:@"Author"], _author, icon, done]];
 	all.axis = UILayoutConstraintAxisVertical;
 	all.spacing = 12;
 	[all setCustomSpacing:6 afterView:all.arrangedSubviews[0]];
 	[all setCustomSpacing:6 afterView:all.arrangedSubviews[2]];
+	[all setCustomSpacing:6 afterView:all.arrangedSubviews[4]];
 	all.translatesAutoresizingMaskIntoConstraints = NO;
 	[self.view addSubview:all];
 	UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
@@ -415,6 +419,7 @@ static UIImage *AGAThemeIcon(NSData *data, CGFloat size) {
 	NSMutableDictionary *theme = [self.theme mutableCopy] ?: [@{@"id": NSUUID.UUID.UUIDString, @"data": @{}} mutableCopy];
 	theme[@"name"] = name;
 	theme[@"description"] = _about.text ?: @"";
+	theme[@"author"] = [_author.text ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
 	if (_icon) theme[@"icon"] = _icon;
 	self.create(theme);
 }
@@ -443,7 +448,8 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 		about = about.length ? [NSString stringWithFormat:@"%@ · %@", state, about] : state;
 	}
 	NSString *error = AGAThemeError(theme);
-	for (NSString *line in @[about ?: @"", error ? [@"⚠\uFE0E " stringByAppendingString:error] : @""]) {
+	NSString *by = [theme[@"author"] length] ? [@"by " stringByAppendingString:theme[@"author"]] : @"";
+	for (NSString *line in @[by, about ?: @"", error ? [@"⚠\uFE0E " stringByAppendingString:error] : @""]) {
 		if (!line.length) continue;
 		UILabel *label = [UILabel new];
 		label.text = line;
@@ -577,7 +583,7 @@ static UITableViewCell *AGAThemeCell(NSDictionary *theme, BOOL active) {
 			if (![themes[i][@"id"] isEqual:edited[@"id"]]) continue;
 			// only the metadata, the drawing is left as it is now
 			NSMutableDictionary *copy = [themes[i] mutableCopy];
-			for (NSString *key in @[@"name", @"description", @"icon"]) copy[key] = edited[key];
+			for (NSString *key in @[@"name", @"description", @"author", @"icon"]) copy[key] = edited[key];
 			themes[i] = copy;
 		}
 		AGASet(@"themes", themes);

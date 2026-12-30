@@ -114,6 +114,10 @@ static inline BOOL AGAIsPlainNull(NSDictionary *element) {
 - (void)set:(NSString *)key value:(id)value of:(NSMutableDictionary *)element;
 - (id)read:(NSString *)key of:(NSDictionary *)element;
 - (void)addKey:(NSString *)key of:(NSMutableDictionary *)element;
+// the time of the keyframe nearest the playhead, nil when none is within tolerance seconds
+- (NSNumber *)keyTimeOf:(NSDictionary *)element within:(double)tolerance;
+// removes every property's keyframe at this time
+- (void)removeKeysAt:(double)time of:(NSMutableDictionary *)element;
 - (void)splitSelected;
 - (void)trimSelected:(BOOL)keepLater;
 

@@ -4,7 +4,12 @@
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import <AVFoundation/AVFoundation.h>
 
+// points per second before any pinch, and how far a pinch may go
 #define AGA_SECOND 39.0
+#define AGA_SECOND_MIN 10.0
+#define AGA_SECOND_MAX 160.0
+// how close in points the playhead has to be to a keyframe to remove it
+#define AGA_KEY_REACH 7.0
 
 @interface AGAClip : UIView
 @property (nonatomic, strong) NSMutableDictionary *element;
@@ -16,6 +21,9 @@
 @property (nonatomic) CGFloat nameWidth;
 // the trim handles, only on the selected clip
 @property (nonatomic, strong) UIView *first, *last;
+// keyframe marks and their times, placed again on every zoom
+@property (nonatomic, strong) NSArray<UIView *> *gems;
+@property (nonatomic, strong) NSArray<NSNumber *> *keyTimes;
 @end
 @implementation AGAClip
 @end
@@ -90,7 +98,7 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 @interface AGAWave : UIView
 @property (nonatomic, strong) NSData *peaks;
 // how far into the clip this view starts, and the playback speed in percent
-@property (nonatomic) CGFloat offset, speed;
+@property (nonatomic) CGFloat offset, speed, zoom;
 @end
 @implementation AGAWave
 - (void)drawRect:(CGRect)rect {
@@ -100,7 +108,8 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 	const float *values = (const float *)self.peaks.bytes;
 	long long count = self.peaks.length / (3 * sizeof(float));
 	if (!count) return;
-	double rate = self.speed > 0 ? self.speed / 100 : 1;
+	// the peaks are stored at AGA_SECOND columns a second
+	double rate = (self.speed > 0 ? self.speed / 100 : 1) / (self.zoom > 0 ? self.zoom : 1);
 	for (CGFloat x = 0; x < width; x++) {
 		long long from = (long long)((self.offset + x) * rate), to = MAX(from + 1, (long long)((self.offset + x + 1) * rate));
 		float low = 0, high = 0, rms = 0;
@@ -126,12 +135,19 @@ static CGFloat AGAEdge(UIView *clip) {
 
 // begins at once on a trim handle, anywhere else once the finger has rested for 0.35 s
 @interface AGAHold : UIGestureRecognizer
+- (void)giveUp;
 @end
 @implementation AGAHold {
 	CGPoint _anchor;
 }
 - (void)pickUp {
 	if (self.state == UIGestureRecognizerStatePossible) self.state = UIGestureRecognizerStateBegan;
+}
+// a pinch takes over
+- (void)giveUp {
+	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(pickUp) object:nil];
+	self.enabled = NO;
+	self.enabled = YES;
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
 	if (self.numberOfTouches > 1) return;
@@ -186,6 +202,8 @@ static CGFloat AGAEdge(UIView *clip) {
 	UIPanGestureRecognizer *_scrub;
 	UIView *_end;
 	double _width;
+	// points per second, changed by pinching
+	double _second;
 	// picking up: where it started, 0 until the direction is known, 1 sideways, 2 up and down
 	CGPoint _grab;
 	NSInteger _axis, _rowFrom, _rowTo;
@@ -198,6 +216,7 @@ static CGFloat AGAEdge(UIView *clip) {
 		self.clipsToBounds = YES;
 		self.contentMode = UIViewContentModeRedraw;
 		_clips = [NSMutableArray array];
+		_second = AGA_SECOND;
 		_rows = [UIView new];
 		[self addSubview:_rows];
 		_play = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -227,7 +246,9 @@ static CGFloat AGAEdge(UIView *clip) {
 		}
 		_dot.layer.cornerRadius = 6;
 		_scrub = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(scrubbed:)];
+		_scrub.maximumNumberOfTouches = 1;
 		[self addGestureRecognizer:_scrub];
+		[self addGestureRecognizer:[[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinched:)]];
 		// marks where the timeline stops
 		_end = [UIView new];
 		_end.backgroundColor = [AGAInk() colorWithAlphaComponent:0.5];
@@ -244,13 +265,25 @@ static CGFloat AGAEdge(UIView *clip) {
 	[self update];
 }
 
-// keys the selected element at the playhead, what gets keyed follows the open panel page
+// the selected element's keyframe under the playhead, nil when it isn't on one
+- (NSNumber *)keyUnderHead {
+	if (!_canvas.selected || _canvas.playing) return nil;
+	return [_canvas keyTimeOf:_canvas.selected within:AGA_KEY_REACH / _second];
+}
+
+// on a keyframe it removes it, anywhere else it keys the selected element at the
+// playhead, what gets keyed follows the open panel page
 - (void)addKeyframe {
 	NSMutableDictionary *element = _canvas.selected;
-	if (!element || !self.keyframeKeys) return;
+	if (!element) return;
 	[_momentum stop];
+	NSNumber *found = [self keyUnderHead];
 	[_canvas pause];
-	for (NSString *key in self.keyframeKeys()) [_canvas addKey:key of:element];
+	if (found) {
+		[_canvas removeKeysAt:found.doubleValue of:element];
+	} else if (self.keyframeKeys) {
+		for (NSString *key in self.keyframeKeys()) [_canvas addKey:key of:element];
+	}
 	[self reload];
 }
 
@@ -352,26 +385,32 @@ static CGFloat AGAEdge(UIView *clip) {
 				[weakWave setNeedsDisplay];
 			});
 		}
-		// a gem for every keyframe
+		// a gem for every keyframe, dark with a light edge
 		NSMutableSet *times = [NSMutableSet set];
 		for (NSArray *track in [element[@"keys"] allValues]) {
 			for (NSArray *key in track) [times addObject:key[0]];
 		}
-		for (NSNumber *time in times) {
-			UIView *gem = [[UIView alloc] initWithFrame:CGRectMake((time.doubleValue - [element[@"start"] doubleValue]) * AGA_SECOND - 6, 6, 12, 28)];
+		NSMutableArray<UIView *> *gems = [NSMutableArray array];
+		for (NSUInteger i = 0; i < times.count; i++) {
+			UIView *gem = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 14)];
 			gem.userInteractionEnabled = NO;
 			UIBezierPath *diamond = [UIBezierPath bezierPath];
-			[diamond moveToPoint:CGPointMake(6, 0)];
-			[diamond addLineToPoint:CGPointMake(12, 14)];
-			[diamond addLineToPoint:CGPointMake(6, 28)];
-			[diamond addLineToPoint:CGPointMake(0, 14)];
+			[diamond moveToPoint:CGPointMake(4, 0)];
+			[diamond addLineToPoint:CGPointMake(8, 7)];
+			[diamond addLineToPoint:CGPointMake(4, 14)];
+			[diamond addLineToPoint:CGPointMake(0, 7)];
 			[diamond closePath];
 			CAShapeLayer *shape = [CAShapeLayer layer];
 			shape.path = diamond.CGPath;
-			shape.fillColor = [UIColor colorWithWhite:1 alpha:0.6].CGColor;
+			shape.fillColor = [UIColor colorWithWhite:0 alpha:0.75].CGColor;
+			shape.strokeColor = UIColor.whiteColor.CGColor;
+			shape.lineWidth = 1.2;
 			[gem.layer addSublayer:shape];
 			[clip insertSubview:gem belowSubview:label];
+			[gems addObject:gem];
 		}
+		clip.gems = gems;
+		clip.keyTimes = times.allObjects;
 		[_rows addSubview:clip];
 		[_clips addObject:clip];
 	}
@@ -421,7 +460,11 @@ static CGFloat AGAEdge(UIView *clip) {
 	if ([_play imageForState:UIControlStateNormal] != wanted) [_play setImage:wanted forState:UIControlStateNormal];
 	_key.enabled = _canvas.selected != nil;
 	_key.alpha = _key.enabled ? 1 : 0.35;
-	CGFloat width = self.bounds.size.width, origin = width / 2 - now * AGA_SECOND;
+	// orange while pressing it would remove a keyframe
+	BOOL onKey = [self keyUnderHead] != nil;
+	_key.tintColor = onKey ? AGAColor(AGA_PLAYHEAD) : AGAInk();
+	_key.accessibilityLabel = onKey ? @"Remove keyframe" : @"Add keyframe";
+	CGFloat width = self.bounds.size.width, origin = width / 2 - now * _second;
 	_rows.frame = CGRectMake(0, 74, width, MAX(0, self.bounds.size.height - 74));
 	_rows.clipsToBounds = YES;
 	// the two halves of a split share a track, and so a row
@@ -433,11 +476,11 @@ static CGFloat AGAEdge(UIView *clip) {
 	for (AGAClip *clip in _clips) {
 		NSUInteger row = [tracks indexOfObject:[self trackOf:clip.element]];
 		double start = [clip.element[@"start"] doubleValue], duration = [clip.element[@"duration"] doubleValue];
-		CGFloat x = origin + start * AGA_SECOND;
+		CGFloat x = origin + start * _second;
 		// no duration runs to the end of the timeline
-		CGFloat length = duration > 0 ? duration * AGA_SECOND : (end - start) * AGA_SECOND;
+		CGFloat length = duration > 0 ? duration * _second : (end - start) * _second;
 		// nothing is drawn past the end
-		length = MAX(0, MIN(length, (end - start) * AGA_SECOND));
+		length = MAX(0, MIN(length, (end - start) * _second));
 		clip.frame = CGRectMake(x, 2 + row * 44.0 - _scroll, length, 36);
 		// icon and name follow the left edge of the screen while the clip is under it
 		CGFloat name = clip.nameWidth;
@@ -446,13 +489,18 @@ static CGFloat AGAEdge(UIView *clip) {
 		clip.label.frame = CGRectMake(40 + shift, 8, name, 20);
 		clip.first.frame = CGRectMake(3, 8, 5, 20);
 		clip.last.frame = CGRectMake(length - 8, 8, 5, 20);
+		for (NSUInteger i = 0; i < clip.gems.count; i++) {
+			clip.gems[i].center = CGPointMake((clip.keyTimes[i].doubleValue - start) * _second, 18);
+		}
 		if (clip.wave) {
 			AGAWave *wave = (AGAWave *)clip.wave;
 			CGFloat from = MAX(0, -x), to = MIN(length, width - x);
 			CGRect seen = CGRectMake(from, 0, MAX(0, to - from), 36);
 			double speed = [_canvas value:@"speed" of:clip.element];
 			// only redrawn when what it shows has changed
-			if (!CGRectEqualToRect(wave.frame, seen) || wave.speed != speed) {
+			CGFloat zoom = _second / AGA_SECOND;
+			if (!CGRectEqualToRect(wave.frame, seen) || wave.speed != speed || wave.zoom != zoom) {
+				wave.zoom = zoom;
 				wave.frame = seen;
 				wave.offset = from;
 				wave.speed = speed;
@@ -461,16 +509,18 @@ static CGFloat AGAEdge(UIView *clip) {
 		}
 	}
 	_count = tracks.count;
-	_end.frame = CGRectMake(origin + end * AGA_SECOND, 56, 2, MAX(0, self.bounds.size.height - 56));
+	_end.frame = CGRectMake(origin + end * _second, 56, 2, MAX(0, self.bounds.size.height - 56));
 	// only the ruler is drawn here
 	[self setNeedsDisplayInRect:CGRectMake(0, 60, width, 10)];
 }
 
-// the ruler, a tick every third of a second
+// the ruler, a tick every third of a second, further apart when zoomed far out
 - (void)drawRect:(CGRect)rect {
-	CGFloat origin = self.bounds.size.width / 2 - _canvas.time * AGA_SECOND;
+	CGFloat origin = self.bounds.size.width / 2 - _canvas.time * _second;
+	CGFloat step = _second / 3;
+	if (step < 8) step *= 3;
 	[[AGAInk() colorWithAlphaComponent:0.3] setFill];
-	for (CGFloat x = origin > 0 ? origin : fmod(origin, 13); x <= MIN(self.bounds.size.width, origin + _canvas.length * AGA_SECOND); x += 13) UIRectFillUsingBlendMode(CGRectMake(x, 60, 1, 10), kCGBlendModeNormal);
+	for (CGFloat x = origin > 0 ? origin : fmod(origin, step); x <= MIN(self.bounds.size.width, origin + _canvas.length * _second); x += step) UIRectFillUsingBlendMode(CGRectMake(x, 60, 1, 10), kCGBlendModeNormal);
 }
 
 - (BOOL)scrollBy:(CGPoint)move {
@@ -480,7 +530,7 @@ static CGFloat AGAEdge(UIView *clip) {
 	double most = self.covered > 0 ? (_count ? (_count - 1) * 44.0 : 0) : MAX(0, _count * 44.0 - _rows.bounds.size.height + 90);
 	_scroll = MIN(most, MAX(0, _scroll - move.y));
 	// setting the time redraws everything, so only when it changes
-	if (move.x) _canvas.time = time - move.x / AGA_SECOND;
+	if (move.x) _canvas.time = time - move.x / _second;
 	else [self update];
 	return _scroll != scroll || _canvas.time != time;
 }
@@ -500,6 +550,25 @@ static CGFloat AGAEdge(UIView *clip) {
 	__weak __typeof__(self) weakSelf = self;
 	[_momentum start:_sideways ? CGPointMake(velocity.x, 0) : CGPointMake(0, velocity.y)
 		step:^BOOL(CGPoint step) { return [weakSelf scrollBy:step]; } done:nil];
+}
+
+// two fingers zoom time around the playhead
+- (void)pinched:(UIPinchGestureRecognizer *)pinch {
+	if (pinch.state == UIGestureRecognizerStateBegan) {
+		[_momentum stop];
+		[_canvas pause];
+		// a finger that was already scrolling, or resting on a clip, gives way
+		_scrub.enabled = NO;
+		_scrub.enabled = YES;
+		for (AGAClip *clip in _clips) {
+			for (UIGestureRecognizer *gesture in clip.gestureRecognizers) {
+				if ([gesture isKindOfClass:AGAHold.class]) [(AGAHold *)gesture giveUp];
+			}
+		}
+	}
+	_second = MIN(AGA_SECOND_MAX, MAX(AGA_SECOND_MIN, _second * pinch.scale));
+	pinch.scale = 1;
+	[self update];
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -555,7 +624,7 @@ static CGFloat AGAEdge(UIView *clip) {
 		_axis = 0;
 		_lifted = nil;
 		// seconds on screen, which is the length of an open ended clip
-		_width = clip.bounds.size.width / AGA_SECOND;
+		_width = clip.bounds.size.width / _second;
 		// the clip is picked up, so the timeline stops scrolling
 		_scrub.enabled = NO;
 		_scrub.enabled = YES;
@@ -605,7 +674,7 @@ static CGFloat AGAEdge(UIView *clip) {
 		[self update];
 		return;
 	}
-	double move = (point.x - _from) / AGA_SECOND;
+	double move = (point.x - _from) / _second;
 	// a duration set by hand is the limit, on Auto the timeline grows with the clip
 	double limit = [_canvas.theme[@"length"] doubleValue] ?: 3600;
 	if (_edge > 0) {
