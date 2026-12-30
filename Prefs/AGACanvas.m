@@ -455,6 +455,7 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (void)removeKeysAt:(double)time of:(NSMutableDictionary *)element {
+	double before = self.length;
 	NSMutableDictionary *keys = [NSMutableDictionary dictionaryWithDictionary:element[@"keys"] ?: @{}];
 	for (NSString *key in keys.allKeys) {
 		NSArray<NSArray *> *old = keys[key];
@@ -472,9 +473,10 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	}
 	if (keys.count) element[@"keys"] = [keys copy];
 	else [element removeObjectForKey:@"keys"];
+	// on Auto the last keyframe can be what holds the timeline open, and removing it
+	// must not cut the tracks short
+	if (![_theme[@"length"] doubleValue] && self.length < before - 0.001) _theme[@"length"] = @(ceil(before * 10 - 0.001) / 10);
 	[self save];
-	// the timeline may have become shorter
-	self.time = _time;
 }
 
 - (BOOL)onAir:(NSDictionary *)element {

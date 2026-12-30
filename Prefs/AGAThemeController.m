@@ -249,6 +249,7 @@ static const CGFloat AGAPanelWide = 500;
 // rebuilding the clips on every save is only needed when something changed shape
 - (void)edited {
 	[_timeline reload];
+	_timeline.settings.menu = [self settingsMenu];
 	if (_canvas.selected != _shown || _canvas.elements.count != _count) {
 		_shown = _canvas.selected;
 		_count = _canvas.elements.count;

@@ -200,7 +200,6 @@ static CGFloat AGAEdge(UIView *clip) {
 	double _from, _start, _length;
 	NSInteger _edge;
 	UIPanGestureRecognizer *_scrub;
-	UIView *_end;
 	double _width;
 	// points per second, changed by pinching
 	double _second;
@@ -232,7 +231,7 @@ static CGFloat AGAEdge(UIView *clip) {
 		_key = [UIButton buttonWithType:UIButtonTypeCustom];
 		_key.tintColor = AGAInk();
 		_key.accessibilityLabel = @"Add keyframe";
-		[_key setImage:[AGADesignIcon(@"gem", 40, UIColor.blackColor, 0) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
+		[_key setImage:[AGADesignIcon(@"gem", 24, UIColor.blackColor, 0) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
 		[_key addTarget:self action:@selector(addKeyframe) forControlEvents:UIControlEventTouchUpInside];
 		[self addSubview:_key];
 		_clock = AGAText(self, CGRectMake(16, 20, 120, 20), @"00:00", 13, AGAInk());
@@ -249,11 +248,6 @@ static CGFloat AGAEdge(UIView *clip) {
 		_scrub.maximumNumberOfTouches = 1;
 		[self addGestureRecognizer:_scrub];
 		[self addGestureRecognizer:[[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinched:)]];
-		// marks where the timeline stops
-		_end = [UIView new];
-		_end.backgroundColor = [AGAInk() colorWithAlphaComponent:0.5];
-		_end.userInteractionEnabled = NO;
-		[self addSubview:_end];
 	}
 	return self;
 }
@@ -509,7 +503,6 @@ static CGFloat AGAEdge(UIView *clip) {
 		}
 	}
 	_count = tracks.count;
-	_end.frame = CGRectMake(origin + end * _second, 56, 2, MAX(0, self.bounds.size.height - 56));
 	// only the ruler is drawn here
 	[self setNeedsDisplayInRect:CGRectMake(0, 60, width, 10)];
 }
