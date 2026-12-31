@@ -57,6 +57,7 @@ static void notificationCallback(CFNotificationCenterRef center, void *observer,
 @interface UIApplication (AGA)
 - (id)_accessibilityFrontMostApplication;
 - (id)screenshotManager;
+- (void)takeScreenshot;
 @end
 
 @interface SBCoverSheetPresentationManager : NSObject
@@ -66,6 +67,9 @@ static void notificationCallback(CFNotificationCenterRef center, void *observer,
 
 @interface NSObject (AGAPrivate)
 - (id)idleTimerController;
+- (id)lockScreenEnvironment;
+- (id)backlightController;
+- (BOOL)isInScreenOffMode;
 - (void)addDisabledIdleTimerAssertionReason:(id)reason;
 - (void)removeDisabledIdleTimerAssertionReason:(id)reason;
 - (BOOL)setPowerMode:(long long)mode error:(NSError **)error;
@@ -1337,6 +1341,17 @@ static void agaExpectStep(CFTimeInterval pressed) {
 	});
 }
 
+// iOS drops a button screenshot while the lock screen thinks the display is off. Locking
+// without sleeping, as the AOD does, can leave it thinking that, even after unlocking
+static BOOL agaLockScreenThinksOff(void) {
+	id manager = [%c(SBLockScreenManager) sharedInstance];
+	if (![manager respondsToSelector:@selector(lockScreenEnvironment)]) return NO;
+	id environment = [manager lockScreenEnvironment];
+	if (![environment respondsToSelector:@selector(backlightController)]) return NO;
+	id backlight = [environment backlightController];
+	return [backlight respondsToSelector:@selector(isInScreenOffMode)] && [backlight isInScreenOffMode];
+}
+
 // each step of the path from the buttons to the saved picture, the log shows where it stops
 %hook SBCombinationHardwareButton
 - (void)screenshotGesture:(id)recognizer {
@@ -1361,6 +1376,12 @@ static void agaExpectStep(CFTimeInterval pressed) {
 	}
 	agaExpectStep(agaScreenshotTime);
 	%orig;
+	// still ask if the display is really lit. A screen that is off or blanked stays as iOS has it
+	UIApplication *app = UIApplication.sharedApplication;
+	if (agaTakenTime < agaScreenshotTime && !agaCovered && !agaScreenBlanked() && agaLockScreenThinksOff() && [app respondsToSelector:@selector(takeScreenshot)]) {
+		AGALog(@"screenshot: lock screen wrongly in screen off mode, asking directly");
+		[app takeScreenshot];
+	}
 	AGALog(@"screenshot step 2 returned");
 }
 %end
