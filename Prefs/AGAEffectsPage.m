@@ -214,17 +214,24 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 		[self addSubview:row];
 		[_rows addObject:row];
 
-		UIButton *header = AGAButton(row, CGRectMake(0, 0, width - 96, AGA_ROW), nil, nil, ^(UIButton *sender) { [weakSelf expand:i]; });
+		UIButton *header = AGAButton(row, CGRectMake(0, 0, width - (open ? 140 : 96), AGA_ROW), nil, nil, ^(UIButton *sender) { [weakSelf expand:i]; });
 		header.accessibilityLabel = effect[@"name"];
 		header.accessibilityValue = open ? @"expanded" : @"collapsed";
 		UIImageView *chevron = [[UIImageView alloc] initWithImage:AGADesignIcon(@"expand", 14, UIColor.whiteColor, 2)];
 		chevron.center = CGPointMake(21, 24);
 		if (open) chevron.transform = CGAffineTransformMakeRotation(M_PI_2);
 		[header addSubview:chevron];
-		UILabel *name = AGAText(header, CGRectMake(38, 0, width - 134, AGA_ROW), effect[@"name"], 14, UIColor.whiteColor);
+		UILabel *name = AGAText(header, CGRectMake(38, 0, width - (open ? 178 : 134), AGA_ROW), effect[@"name"], 14, UIColor.whiteColor);
 		name.textAlignment = NSTextAlignmentLeft;
 		name.numberOfLines = 1;
 		name.alpha = chevron.alpha = hidden ? 0.4 : 1;
+
+		// only the open effect can be deleted from its header
+		if (open) {
+			UIButton *trash = AGAButton(row, CGRectMake(width - 136, 2, 44, 44), nil, nil, ^(UIButton *sender) { [weakSelf remove:i]; });
+			[trash setImage:AGAIcon(@"trash-2", 18, AGAColor(AGA_PLAYHEAD), 2) forState:UIControlStateNormal];
+			trash.accessibilityLabel = @"Delete effect";
+		}
 
 		UIButton *eye = AGAButton(row, CGRectMake(width - 92, 2, 44, 44), nil, nil, ^(UIButton *sender) { [weakSelf toggle:i]; });
 		[eye setImage:AGADesignIcon(hidden ? @"eye-off" : @"eye", 18, UIColor.whiteColor, 2) forState:UIControlStateNormal];
