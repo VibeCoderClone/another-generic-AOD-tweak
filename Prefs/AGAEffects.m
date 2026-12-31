@@ -86,6 +86,12 @@ static NSDictionary<NSString *, NSArray<AGAParam *> *> *AGAAllParams(void) {
 				AGANumber(@"dx", @"Move X", @"%.0f px", -200, 200, 1, 0),
 				AGANumber(@"dy", @"Move Y", @"%.0f px", -200, 200, 1, 0),
 				AGAChoice(@"flip", @"Flip", @[@"None", @"Horiz.", @"Vert.", @"Both"], 0)],
+			@"Time Quantize": @[AGANumber(@"fps", @"Frame rate", @"%.0f fps", 1, 30, 1, 8)],
+			@"Parenting Helper": @[AGAChoice(@"parent", @"Parent", @[@"Below", @"Above"], 0),
+				AGAChoice(@"move", @"Position", @[@"Off", @"On"], 1),
+				AGAChoice(@"spin", @"Rotation", @[@"Off", @"On"], 1),
+				AGAChoice(@"grow", @"Scale", @[@"Off", @"On"], 1),
+				AGAChoice(@"fade", @"Opacity", @[@"Off", @"On"], 0)],
 			@"Dissolve": @[seconds, when],
 			@"Iris": @[seconds, when],
 			@"Slide": @[seconds, when, AGAChoice(@"side", @"From", sides, 0)],
@@ -162,7 +168,26 @@ BOOL AGAIsSoundEffect(NSString *name) {
 }
 
 BOOL AGAIsPictureEffect(NSString *name) {
-	return AGAAllParams()[name] && !AGAIsTransition(name) && !AGAIsSoundEffect(name);
+	return AGAAllParams()[name] && !AGAIsTransition(name) && !AGAIsSoundEffect(name) && !AGAIsMotionEffect(name);
+}
+
+BOOL AGAIsMotionEffect(NSString *name) {
+	return [@[@"Time Quantize", @"Parenting Helper"] containsObject:name];
+}
+
+NSDictionary *AGAEffectNamed(NSArray<NSDictionary *> *effects, NSString *name) {
+	for (NSDictionary *effect in effects) {
+		if ([effect[@"name"] isEqual:name]) return effect;
+	}
+	return nil;
+}
+
+double AGAQuantizedTime(NSArray<NSDictionary *> *effects, double time) {
+	NSDictionary *effect = AGAEffectNamed(effects, @"Time Quantize");
+	if (!effect) return time;
+	double fps = MAX(1, AGAEffectValue(effect, @"fps"));
+	// the small extra keeps a time right on a step from falling to the one before
+	return floor(time * fps + 1e-6) / fps;
 }
 
 NSArray<NSDictionary *> *AGAPictureEffects(NSArray<NSDictionary *> *effects) {

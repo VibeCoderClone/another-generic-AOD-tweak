@@ -472,19 +472,25 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 
 #pragma mark - Timeline
 
+// the playhead for this element. Stepped only during playback, so editing stays exact
+- (double)timeOf:(NSDictionary *)element {
+	return _playing ? AGAQuantizedTime(AGAShownEffects(element), _time) : _time;
+}
+
 // the keyframed value at the playhead, nil when the property isn't animated
 - (NSNumber *)keyed:(NSString *)key of:(NSDictionary *)element {
 	NSArray<NSArray *> *track = element[@"keys"][key];
 	if (!track.count) return nil;
-	if (_time <= [track[0][0] doubleValue]) return track[0][1];
+	double time = [self timeOf:element];
+	if (time <= [track[0][0] doubleValue]) return track[0][1];
 	for (NSUInteger i = 1; i < track.count; i++) {
 		double from = [track[i - 1][0] doubleValue], to = [track[i][0] doubleValue];
-		if (_time > to) continue;
+		if (time > to) continue;
 		double a = [track[i - 1][1] doubleValue], b = [track[i][1] doubleValue];
-		double progress = (_time - from) / MAX(to - from, 0.001);
+		double progress = (time - from) / MAX(to - from, 0.001);
 		// a curve belongs to the keyframe it starts at
 		NSDictionary *graph = track[i - 1].count > 2 ? track[i - 1][2] : nil;
-		if (graph && _time < to) progress = AGAGraphProgress(graph[@"d"], progress);
+		if (graph && time < to) progress = AGAGraphProgress(graph[@"d"], progress);
 		double value = a + (b - a) * progress;
 		// overshooting must not turn sizes negative or push percentages past their end
 		if (graph && a >= 0 && b >= 0 && ![@[@"x", @"y", @"z", @"rot", @"skewX", @"bgX", @"bgY", @"panX", @"panY"] containsObject:key]) value = MAX(0, value);
@@ -1194,15 +1200,21 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	view.bounds = CGRectMake(0, 0, frame.size.width + spill * 2, frame.size.height + spill * 2);
 	CGPoint drift = CGRectContainsRect(frame, self.bounds) ? CGPointZero : _drift;
 	AGAMotion motion = [self motionOf:element];
-	CGPoint middle = CGPointMake(CGRectGetMidX(frame) + drift.x, CGRectGetMidY(frame) + drift.y);
+	double fade = 1;
+	CGAffineTransform inherited = [self inheritedBy:element fade:&fade seen:[NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality]];
+	CGPoint middle = CGPointApplyAffineTransform(CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame)), inherited);
+	middle.x += drift.x;
+	middle.y += drift.y;
+	// position is in the centre, the view only takes the turn and the size
+	inherited.tx = inherited.ty = 0;
 	// all the way off the canvas and no further
 	CGFloat halfWide = view.bounds.size.width / 2, halfTall = view.bounds.size.height / 2;
 	middle.x += motion.slide.x * (motion.slide.x < 0 ? middle.x + halfWide : self.bounds.size.width - middle.x + halfWide);
 	middle.y += motion.slide.y * (motion.slide.y < 0 ? middle.y + halfTall : self.bounds.size.height - middle.y + halfTall);
 	view.center = middle;
-	view.transform = CGAffineTransformScale([self transformOf:element], MAX(0.001, motion.scale), MAX(0.001, motion.scale));
+	view.transform = CGAffineTransformConcat(CGAffineTransformScale([self transformOf:element], MAX(0.001, motion.scale), MAX(0.001, motion.scale)), inherited);
 	// a matte only lends its shape: invisible, but still selectable and movable
-	view.alpha = [self isMatte:element] ? 0 : [self value:@"alpha" of:element] / 100 * motion.alpha;
+	view.alpha = [self isMatte:element] ? 0 : [self value:@"alpha" of:element] / 100 * motion.alpha * fade;
 	view.hidden = [self flag:@"hidden" of:element] || ![self onAir:element];
 	view.layer.compositingFilter = element[@"blend"];
 	CGFloat radius = [element[@"type"] isEqual:@"picture"] ? [self value:@"radius" of:element] : 0;
@@ -1211,6 +1223,52 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	view.frameBox.layer.cornerRadius = radius;
 	view.media.frame = [self contentOf:element in:view.frameBox.bounds];
 	[self cut:view.stage with:motion];
+}
+
+#pragma mark - Parenting Helper
+
+// how far a property is from where it starts: its first keyframe, or the set value
+- (double)change:(NSString *)key of:(NSDictionary *)element {
+	id rest = [element[@"keys"][key] firstObject][1] ?: element[key];
+	id now = [self read:key of:element];
+	return rest && now ? [now doubleValue] - [rest doubleValue] : 0;
+}
+
+// what the element takes over from its parent: a transform of canvas points and an
+// opacity share. "seen" stops two layers that name each other
+- (CGAffineTransform)inheritedBy:(NSDictionary *)element fade:(double *)fade seen:(NSHashTable *)seen {
+	NSDictionary *effect = AGAEffectNamed(AGAShownEffects(element), @"Parenting Helper");
+	NSUInteger index = [_elements indexOfObjectIdenticalTo:element];
+	if (!effect || index == NSNotFound) return CGAffineTransformIdentity;
+	[seen addObject:element];
+	// elements run back to front
+	NSInteger at = (NSInteger)index + (AGAEffectValue(effect, @"parent") == 0 ? -1 : 1);
+	if (at < 0 || at >= (NSInteger)_elements.count || [seen containsObject:_elements[at]]) return CGAffineTransformIdentity;
+	NSDictionary *parent = _elements[at];
+
+	CGRect frame = [self frameOf:parent];
+	CGPoint shift = CGPointMake([self change:@"x" of:parent], [self change:@"y" of:parent]);
+	// x and y of the clock and date already name their middle
+	if (!AGAIsLabel(parent)) {
+		shift.x += [self change:@"w" of:parent] / 2;
+		shift.y += [self change:@"h" of:parent] / 2;
+	}
+	CGPoint pivot = CGPointMake(CGRectGetMidX(frame) - shift.x, CGRectGetMidY(frame) - shift.y);
+	double turn = AGAEffectValue(effect, @"spin") ? [self change:@"rot" of:parent] * M_PI / 180 : 0;
+	double grow = 1;
+	if (AGAEffectValue(effect, @"grow")) {
+		double now = [self value:@"scale" of:parent], rest = now - [self change:@"scale" of:parent];
+		if (rest > 0) grow = MAX(0.001, now / rest);
+	}
+	if (!AGAEffectValue(effect, @"move")) shift = CGPointZero;
+	if (AGAEffectValue(effect, @"fade")) *fade *= [self value:@"alpha" of:parent] / 100;
+
+	CGAffineTransform own = CGAffineTransformMakeTranslation(-pivot.x, -pivot.y);
+	own = CGAffineTransformConcat(own, CGAffineTransformMakeScale(grow, grow));
+	own = CGAffineTransformConcat(own, CGAffineTransformMakeRotation(turn));
+	own = CGAffineTransformConcat(own, CGAffineTransformMakeTranslation(pivot.x + shift.x, pivot.y + shift.y));
+	// the parent may have a parent of its own
+	return CGAffineTransformConcat(own, [self inheritedBy:parent fade:fade seen:seen]);
 }
 
 #pragma mark - Effects over time
@@ -1239,8 +1297,9 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 		start = MAX(start, first);
 		end = MIN(end, last);
 	}
-	*since = _time - start;
-	*left = end - _time;
+	double time = [self timeOf:element];
+	*since = time - start;
+	*left = end - time;
 }
 
 // Wipe and Iris show only part of the element

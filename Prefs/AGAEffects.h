@@ -33,6 +33,12 @@ NSArray<NSDictionary *> *AGAShownEffects(NSDictionary *element);
 BOOL AGAIsTransition(NSString *name);
 BOOL AGAIsSoundEffect(NSString *name);
 BOOL AGAIsPictureEffect(NSString *name);
+// changes when or where a layer is drawn, not its pixels
+BOOL AGAIsMotionEffect(NSString *name);
+// the first effect of this name, nil when there is none
+NSDictionary *AGAEffectNamed(NSArray<NSDictionary *> *effects, NSString *name);
+// the playhead as a layer with Time Quantize sees it
+double AGAQuantizedTime(NSArray<NSDictionary *> *effects, double time);
 NSArray<NSDictionary *> *AGAPictureEffects(NSArray<NSDictionary *> *effects);
 // something that depends on the playhead
 BOOL AGAHasTimedEffect(NSArray<NSDictionary *> *effects);

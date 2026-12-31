@@ -10,6 +10,7 @@ static NSArray<NSArray *> *AGACatalog(void) {
 		@[@"Audio Effects", @[@"Amplitude", @"Delay & Echo", @"Noise Reduction", @"Reverb"]],
 		@[@"Audio Transitions", @[@"Crossfade"]],
 		@[@"Video Effects", @[@"Adjust", @"Blur & Sharpen", @"Color Correction", @"Distort", @"Keying", @"Stylize", @"Transform"]],
+		@[@"Motion", @[@"Time Quantize", @"Parenting Helper"]],
 		@[@"Video Transitions", @[@"Dissolve", @"Iris", @"Slide", @"Wipe", @"Zoom"]],
 	];
 }
@@ -126,6 +127,19 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 	});
 	if ([name isEqual:@"Zoom"]) return AGAPicture(side, ^(CGContextRef context) {
 		for (int ring = 6; ring > 0; ring--) AGADisc(ring % 2 ? 0x6fb6ff : 0x5b2a6e, half, half, ring * 5, ring * 5);
+	});
+
+	// steps, for time held between frames
+	if ([name isEqual:@"Time Quantize"]) return AGAPicture(side, ^(CGContextRef context) {
+		AGABlock(0x5b2a6e, CGRectMake(0, 0, side, side));
+		for (int i = 0; i < 4; i++) AGABlock(0x6fb6ff, CGRectMake(i * side / 4, side * (3 - i) / 4, side / 4, side / 8));
+	});
+	// a small layer tied to a big one
+	if ([name isEqual:@"Parenting Helper"]) return AGAPicture(side, ^(CGContextRef context) {
+		AGABlock(0x2f7d5b, CGRectMake(0, 0, side, side));
+		AGABlock(0xffffff, CGRectMake(side * 0.3, side * 0.48, side * 0.4, side * 0.04));
+		AGABlock(0xff9a5c, CGRectMake(side * 0.12, side * 0.3, side * 0.4, side * 0.4));
+		AGABlock(0x6fb6ff, CGRectMake(side * 0.66, side * 0.4, side * 0.2, side * 0.2));
 	});
 
 	// the rest are the scene, changed
