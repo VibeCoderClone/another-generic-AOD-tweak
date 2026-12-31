@@ -10,6 +10,8 @@
 @property (nonatomic, copy) void (^lifting)(void);
 // the properties the keyframe button keys right now
 @property (nonatomic, copy) NSArray<NSString *> *(^keyframeKeys)(void);
+// the graph button beside the keyframe button was tapped
+@property (nonatomic, copy) void (^graphed)(void);
 - (void)reload;
 - (void)update;
 // how much of the bottom the panel hides

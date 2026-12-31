@@ -187,7 +187,7 @@ static CGFloat AGAEdge(UIView *clip) {
 @end
 
 @implementation AGATimeline {
-	UIButton *_play, *_key;
+	UIButton *_play, *_key, *_graph;
 	__weak NSDictionary *_revealed;
 	UILabel *_clock;
 	UIView *_rows, *_head, *_dot;
@@ -234,6 +234,12 @@ static CGFloat AGAEdge(UIView *clip) {
 		[_key setImage:[AGADesignIcon(@"gem", 24, UIColor.blackColor, 0) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
 		[_key addTarget:self action:@selector(addKeyframe) forControlEvents:UIControlEventTouchUpInside];
 		[self addSubview:_key];
+		_graph = [UIButton buttonWithType:UIButtonTypeCustom];
+		_graph.tintColor = AGAInk();
+		_graph.accessibilityLabel = @"Graph";
+		[_graph setImage:[AGADesignIcon(@"graph", 22, UIColor.blackColor, 2) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
+		[_graph addTarget:self action:@selector(openGraph) forControlEvents:UIControlEventTouchUpInside];
+		[self addSubview:_graph];
 		_clock = AGAText(self, CGRectMake(16, 20, 120, 20), @"00:00", 13, AGAInk());
 		_clock.textAlignment = NSTextAlignmentLeft;
 		_head = [UIView new];
@@ -263,6 +269,13 @@ static CGFloat AGAEdge(UIView *clip) {
 - (NSNumber *)keyUnderHead {
 	if (!_canvas.selected || _canvas.playing) return nil;
 	return [_canvas keyTimeOf:_canvas.selected within:AGA_KEY_REACH / _second];
+}
+
+- (void)openGraph {
+	if (!_canvas.selected) return;
+	[_momentum stop];
+	[_canvas pause];
+	if (self.graphed) self.graphed();
 }
 
 // on a keyframe it removes it, anywhere else it keys the selected element at the
@@ -308,6 +321,7 @@ static CGFloat AGAEdge(UIView *clip) {
 	_play.frame = CGRectMake(width / 2 - 22, 8, 44, 44);
 	_settings.frame = CGRectMake(width - 56, 8, 44, 44);
 	_key.frame = CGRectMake(width - 104, 8, 44, 44);
+	_graph.frame = CGRectMake(width - 148, 8, 44, 44);
 	_head.frame = CGRectMake(width / 2 - 1, 54, 2, self.bounds.size.height - 54);
 	_dot.frame = CGRectMake(width / 2 - 6, 50, 12, 12);
 	[self update];
@@ -454,6 +468,8 @@ static CGFloat AGAEdge(UIView *clip) {
 	if ([_play imageForState:UIControlStateNormal] != wanted) [_play setImage:wanted forState:UIControlStateNormal];
 	_key.enabled = _canvas.selected != nil;
 	_key.alpha = _key.enabled ? 1 : 0.35;
+	_graph.enabled = _key.enabled;
+	_graph.alpha = _key.alpha;
 	// orange while pressing it would remove a keyframe
 	BOOL onKey = [self keyUnderHead] != nil;
 	_key.tintColor = onKey ? AGAColor(AGA_PLAYHEAD) : AGAInk();

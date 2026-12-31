@@ -107,6 +107,7 @@ static const CGFloat AGAPanelWide = 500;
 		return me ? [me->_panel keyframeKeys] : @[];
 	};
 	_timeline.picked = ^(NSMutableDictionary *element) { [weakSelf select:element]; };
+	_timeline.graphed = ^{ [weakSelf showGraph]; };
 	_timeline.settings.menu = [self settingsMenu];
 	_timeline.settings.showsMenuAsPrimaryAction = YES;
 
@@ -271,6 +272,11 @@ static const CGFloat AGAPanelWide = 500;
 	_shown = element;
 	[_panel show:@"select"];
 	[_timeline reload];
+	[self.view setNeedsLayout];
+}
+
+- (void)showGraph {
+	[_panel show:@"graph"];
 	[self.view setNeedsLayout];
 }
 
