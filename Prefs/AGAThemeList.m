@@ -146,6 +146,12 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 		for (NSString *key in @[@"family", @"effect", @"blend", @"overflow", @"fill"]) {
 			if (element[key] && ![element[key] isKindOfClass:NSString.class]) return @"An element is damaged.";
 		}
+		id effects = element[@"effects"] ?: @[];
+		if (![effects isKindOfClass:NSArray.class]) return @"An element is damaged.";
+		for (id effect in effects) {
+			if (![effect isKindOfClass:NSDictionary.class] || ![effect[@"name"] isKindOfClass:NSString.class]) return @"An element has a bad effect.";
+			if (effect[@"hidden"] && ![effect[@"hidden"] isKindOfClass:NSNumber.class]) return @"An element has a bad effect.";
+		}
 		if (element[@"fillImage"] && ![element[@"fillImage"] isKindOfClass:NSData.class]) return @"An element is damaged.";
 		if (element[@"grad"] && !AGASaneNumbers(element[@"grad"], 2, 0xffffff)) return @"A gradient is damaged.";
 		if (element[@"gradPoints"] && !AGASaneNumbers(element[@"gradPoints"], 4, 1e15)) return @"A gradient is damaged.";

@@ -3,6 +3,8 @@
 #import "AGAScript.h"
 #import "AGAInspector.h"
 #import "AGAGraphPage.h"
+#import "AGAEffects.h"
+#import "AGAEffectsPage.h"
 #import "AGADesignIcons.h"
 #import "AGALog.h"
 
@@ -40,7 +42,7 @@
 
 // the select page is short, so the selected track shows above it
 - (CGFloat)pageHeight {
-	if ([_name isEqual:@"graph"]) return 400;
+	if ([_name isEqual:@"graph"] || [_name isEqual:@"effect"]) return 400;
 	return [_name isEqual:@"select"] && !AGAIsPlainNull(_canvas.selected) ? 272 : 380;
 }
 
@@ -518,8 +520,26 @@
 }
 
 - (void)buildEffect {
-	[self header:@"Effect" about:@"One effect for the selected element." back:@"select" colorKey:nil];
-	[self choices:@[@"None", @"Shadow", @"Glow"] values:@[@"", @"shadow", @"glow"] key:@"effect"];
+	__weak __typeof__(self) weakSelf = self;
+	NSMutableDictionary *element = _canvas.selected;
+	[self round:CGRectMake(16, 16, 44, 44) icon:@"tab-special" on:NO tap:^{}].accessibilityLabel = @"Effects";
+	[self back:@"select"];
+	void (^changed)(NSArray *) = ^(NSArray *effects) {
+		AGASetEffects(element, effects);
+		[weakSelf.canvas save];
+		[weakSelf rebuild];
+	};
+	NSArray *effects = AGAEffectsOf(element);
+	if (effects.count) [_page addSubview:[[AGAEffectList alloc] initWithFrame:CGRectMake(16, 72, 358, 328) effects:effects changed:changed]];
+	else AGAText(_page, CGRectMake(0, 190, 390, 20), @"No active effect", 15, AGAColor(AGA_MUTED));
+	[self round:CGRectMake(326, 332, 44, 44) icon:@"plus" on:NO tap:^{
+		__typeof__(self) me = weakSelf;
+		if (!me || !element) return;
+		AGAEffectsPage *page = [[AGAEffectsPage alloc] initWithPicked:^(NSString *name) {
+			changed([AGAEffectsOf(element) arrayByAddingObject:@{@"name": name}]);
+		}];
+		[me.host presentViewController:page animated:YES completion:nil];
+	}].accessibilityLabel = @"Add effect";
 }
 
 #pragma mark - Pens

@@ -1,4 +1,5 @@
 #import "AGACanvas.h"
+#import "AGAEffects.h"
 #import "AGAGraph.h"
 #import "AGALog.h"
 #import "AGADesignIcons.h"
@@ -739,7 +740,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	if (![element[@"borderInner"] boolValue]) extra = MAX(extra, [self value:@"borderWidth" of:element]);
 	extra = MAX(extra, [self value:@"outlineWidth" of:element] * 3);
 	if ([[self read:@"bg" of:element] boolValue]) extra = MAX(extra, fabs([self value:@"padding" of:element]) + MAX(fabs([self value:@"bgX" of:element]), fabs([self value:@"bgY" of:element])));
-	if (element[@"effect"]) extra = MAX(extra, 24);
+	if (AGAEffectsOf(element).count) extra = MAX(extra, 24);
 	return ceil(extra);
 }
 
@@ -1383,14 +1384,42 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 
 - (void)drawElement:(NSDictionary *)element in:(CGRect)bounds {
 	CGContextRef context = UIGraphicsGetCurrentContext();
-	NSString *effect = element[@"effect"];
+	NSArray<NSString *> *effects = AGAShownEffects(element);
 	CGContextSaveGState(context);
-	if (effect) {
-		BOOL glow = [effect isEqual:@"glow"];
+	NSUInteger layers = 0;
+	// the last one is the outermost, so it opens first
+	for (NSString *effect in effects.reverseObjectEnumerator) {
+		BOOL glow = [effect isEqual:@"Glow"];
+		if (!glow && ![effect isEqual:@"Shadow"]) continue;
 		UIColor *shade = glow ? AGAColor([self value:@"color" of:element]) : [UIColor colorWithWhite:0 alpha:0.6];
 		CGContextSetShadowWithColor(context, glow ? CGSizeZero : CGSizeMake(0, 6), glow ? 18 : 10, shade.CGColor);
 		CGContextBeginTransparencyLayer(context, NULL);
+		layers++;
 	}
+	// videos and GIFs play in their own view, there is nothing here to filter
+	if (!element[@"media"] && AGAHasFilter(effects)) [self drawFiltered:element effects:effects in:bounds];
+	else [self drawPlain:element in:bounds];
+	while (layers--) CGContextEndTransparencyLayer(context);
+	CGContextRestoreGState(context);
+}
+
+- (void)drawFiltered:(NSDictionary *)element effects:(NSArray<NSString *> *)effects in:(CGRect)bounds {
+	CGFloat pad = [self extraOf:element] + ([element[@"type"] isEqual:@"pen"] ? [self value:@"line" of:element] : 0);
+	CGRect area = CGRectInset(bounds, -pad, -pad);
+	if (area.size.width < 1 || area.size.height < 1) return;
+	UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+	format.opaque = NO;
+	UIImage *plain = [[[UIGraphicsImageRenderer alloc] initWithSize:area.size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+		CGContextTranslateCTM(context.CGContext, -area.origin.x, -area.origin.y);
+		[self drawPlain:element in:bounds];
+	}];
+	[AGAFiltered(plain, effects) drawInRect:area];
+}
+
+// the element itself, without effects
+- (void)drawPlain:(NSDictionary *)element in:(CGRect)bounds {
+	CGContextRef context = UIGraphicsGetCurrentContext();
+	CGContextSaveGState(context);
 	if ([[self read:@"bg" of:element] boolValue]) [self drawBackground:element in:bounds];
 	CGFloat stroke = [self value:@"strokeWidth" of:element];
 	BOOL inner = [element[@"strokeInner"] boolValue];
@@ -1421,7 +1450,6 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 		[[self color:@"outlineColor" of:element fallback:0xffffff] setStroke];
 		[box stroke];
 	}
-	if (effect) CGContextEndTransparencyLayer(context);
 	CGContextRestoreGState(context);
 }
 
