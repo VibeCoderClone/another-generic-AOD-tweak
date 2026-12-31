@@ -178,12 +178,12 @@ static CGFloat AGAEdge(UIView *clip) {
 	[super reset];
 	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(pickUp) object:nil];
 }
-// the scroll starting first must not stop the pick up, nor this the long press menu
+// the scroll starting first must not stop the pick up, nor this another recognizer
 - (BOOL)canBePreventedByGestureRecognizer:(UIGestureRecognizer *)other { return NO; }
 - (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other { return NO; }
 @end
 
-@interface AGATimeline () <UIContextMenuInteractionDelegate>
+@interface AGATimeline ()
 @end
 
 @implementation AGATimeline {
@@ -371,7 +371,6 @@ static CGFloat AGAEdge(UIView *clip) {
 		label.textAlignment = NSTextAlignmentLeft;
 		label.numberOfLines = 1;
 		clip.accessibilityLabel = name;
-		[clip addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];
 		[clip addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)]];
 		[clip addGestureRecognizer:[[AGAHold alloc] initWithTarget:self action:@selector(dragged:)]];
 		if (element == _canvas.selected) {
@@ -599,29 +598,31 @@ static CGFloat AGAEdge(UIView *clip) {
 	if (self.picked) self.picked(((AGAClip *)tap.view).element);
 }
 
-- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
-	NSMutableDictionary *element = ((AGAClip *)interaction.view).element;
+- (void)menuFor:(AGAClip *)clip {
+	NSMutableDictionary *element = clip.element;
 	__weak AGACanvas *canvas = _canvas;
-	UIAction *(^action)(NSString *, void (^)(void)) = ^(NSString *title, void (^run)(void)) {
-		return [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *ignored) {
+	UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+	void (^action)(NSString *, UIAlertActionStyle, void (^)(void)) = ^(NSString *title, UIAlertActionStyle style, void (^run)(void)) {
+		[sheet addAction:[UIAlertAction actionWithTitle:title style:style handler:^(UIAlertAction *ignored) {
 			canvas.selected = element;
 			run();
-		}];
+		}]];
 	};
-	return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^(NSArray<UIMenuElement *> *suggested) {
-		UIAction *remove = action(@"Delete", ^{ [canvas removeSelected]; });
-		remove.attributes = UIMenuElementAttributesDestructive;
-		return [UIMenu menuWithChildren:@[
-			action(@"Duplicate", ^{ [canvas duplicateSelected]; }),
-			action(@"Bring forward", ^{ [canvas moveSelected:1]; }),
-			action(@"Send backward", ^{ [canvas moveSelected:-1]; }),
-			action(@"Show forever", ^{
-				[element removeObjectForKey:@"duration"];
-				[canvas save];
-			}),
-			remove,
-		]];
-	}];
+	action(@"Duplicate", UIAlertActionStyleDefault, ^{ [canvas duplicateSelected]; });
+	action(@"Bring forward", UIAlertActionStyleDefault, ^{ [canvas moveSelected:1]; });
+	action(@"Send backward", UIAlertActionStyleDefault, ^{ [canvas moveSelected:-1]; });
+	action(@"Show forever", UIAlertActionStyleDefault, ^{
+		[element removeObjectForKey:@"duration"];
+		[canvas save];
+	});
+	action(@"Delete", UIAlertActionStyleDestructive, ^{ [canvas removeSelected]; });
+	[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	// iPad shows it as a popover, which needs somewhere to point
+	sheet.popoverPresentationController.sourceView = clip;
+	sheet.popoverPresentationController.sourceRect = clip.bounds;
+	UIResponder *responder = self;
+	while (responder && ![responder isKindOfClass:UIViewController.class]) responder = responder.nextResponder;
+	[(UIViewController *)responder presentViewController:sheet animated:YES completion:nil];
 }
 
 // the middle moves the clip or its track, either end trims it
@@ -655,7 +656,11 @@ static CGFloat AGAEdge(UIView *clip) {
 	CGFloat dx = point.x - _grab.x, dy = point.y - _grab.y;
 	if (!_axis) {
 		// a hold, or a little wobble, changes nothing
-		if (hypot(dx, dy) < (_edge ? 4 : 12)) return;
+		if (hypot(dx, dy) < (_edge ? 4 : 12)) {
+			// held and let go without moving opens the menu. Nothing competes with the drag
+			if (pan.state == UIGestureRecognizerStateEnded && !_edge) [self menuFor:clip];
+			return;
+		}
 		_axis = !_edge && fabs(dy) > fabs(dx) ? 2 : 1;
 		if (_axis == 2) {
 			_lifted = [self trackOf:element];
@@ -666,18 +671,6 @@ static CGFloat AGAEdge(UIView *clip) {
 			_from = point.x;
 		}
 		if (_edge) _from = _grab.x;
-	}
-	// the hold menu lifts a still copy of the clip and hides the real one, so the drag
-	// wouldn't show until release. Moving takes the menu away, letting go brings it back
-	UIContextMenuInteraction *menu = nil;
-	for (id<UIInteraction> interaction in clip.interactions) {
-		if ([(NSObject *)interaction isKindOfClass:UIContextMenuInteraction.class]) menu = (UIContextMenuInteraction *)interaction;
-	}
-	if (!done && menu) {
-		[menu dismissMenu];
-		[clip removeInteraction:menu];
-	} else if (done && !menu) {
-		[clip addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];
 	}
 	if (_axis == 2) {
 		NSInteger rows = [self tracks].count;
