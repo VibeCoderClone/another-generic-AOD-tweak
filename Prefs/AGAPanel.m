@@ -15,6 +15,8 @@
 	UIView *_page;
 	NSString *_name, *_tab, *_group, *_tool, *_colorKey, *_section;
 	NSUInteger _stop;
+	// a gradient point's colour is open, it stays until "back"
+	BOOL _colouring;
 	// the effect whose settings are showing, -1 for none
 	NSInteger _openEffect;
 }
@@ -58,6 +60,7 @@
 	}
 	BOOL opening = self.hidden;
 	if (![page isEqual:@"effect"]) _openEffect = -1;
+	if (![page isEqual:@"color"]) _colouring = NO;
 	_name = page;
 	[_page removeFromSuperview];
 	_page = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 380)];
@@ -822,12 +825,24 @@
 		[self wheel];
 		return;
 	}
-	[self back:@"select"];
+	if (_colouring && [element[@"fill"] isEqual:@"gradient"]) {
+		// back goes to the gradient, not out of Color & Fill
+		AGAButton(_page, CGRectMake(294, 16, 84, 44), @"\u2190 back", nil, ^(UIButton *sender) {
+			__typeof__(self) me = weakSelf;
+			if (!me) return;
+			me->_colouring = NO;
+			[me rebuild];
+		});
+	} else {
+		_colouring = NO;
+		[self back:@"select"];
+	}
 	NSArray *fills = @[@"none", @"solid", @"gradient", @"media"];
 	NSString *fill = element[@"fill"] ?: @"solid";
 	[self segments:CGRectMake(70, 20, 224, 36) titles:fills icons:YES chosen:[fills indexOfObject:fill] tap:^(NSInteger i) {
 		__typeof__(self) me = weakSelf;
 		me->_stop = 0;
+		me->_colouring = NO;
 		[me put:@"fill" object:fills[i]];
 		[me rebuild];
 	}];
@@ -835,6 +850,11 @@
 		[self wheel];
 	} else if ([fill isEqual:@"gradient"]) {
 		if (_stop > 1) _stop = 0;
+		// the wheel takes the pad's place while a point is coloured
+		if (_colouring) {
+			[self wheel];
+			return;
+		}
 		AGAGradientPad *pad = [[AGAGradientPad alloc] initWithFrame:CGRectMake(15, 50, 360, 320)];
 		pad.colors = element[@"grad"] ?: @[@0x007aff, @0xaf52de];
 		pad.points = element[@"gradPoints"] ?: @[@0, @0, @1, @1];
@@ -846,9 +866,8 @@
 		pad.chosen = ^(NSUInteger index) {
 			__typeof__(self) me = weakSelf;
 			me->_stop = index;
-			// the wheel takes the pad's place while a point is coloured
-			[me->_page.subviews.lastObject removeFromSuperview];
-			[me wheel];
+			me->_colouring = YES;
+			[me rebuild];
 		};
 		[_page addSubview:pad];
 	} else if ([fill isEqual:@"media"]) {
