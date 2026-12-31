@@ -1,4 +1,5 @@
 #import <PhotosUI/PhotosUI.h>
+#import "AGAGraph.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "AGAThemeList.h"
 #import "AGAThemeController.h"
@@ -148,14 +149,16 @@ static NSString *AGAThemeError(NSDictionary *theme) {
 		if (element[@"fillImage"] && ![element[@"fillImage"] isKindOfClass:NSData.class]) return @"An element is damaged.";
 		if (element[@"grad"] && !AGASaneNumbers(element[@"grad"], 2, 0xffffff)) return @"A gradient is damaged.";
 		if (element[@"gradPoints"] && !AGASaneNumbers(element[@"gradPoints"], 4, 1e15)) return @"A gradient is damaged.";
-		// keyframes: property name -> list of [time, value]
+		// keyframes: property name -> list of [time, value] or [time, value, curve]
 		id keys = element[@"keys"] ?: @{};
 		if (![keys isKindOfClass:NSDictionary.class]) return @"An animation is damaged.";
 		for (id key in keys) {
 			id track = keys[key];
 			if (![track isKindOfClass:NSArray.class]) return @"An animation is damaged.";
 			for (id frame in track) {
-				if (!AGASaneNumbers(frame, 2, 0xffffff)) return @"An animation is damaged.";
+				BOOL curved = [frame isKindOfClass:NSArray.class] && [frame count] == 3;
+				if (curved && !AGAGraphValid(frame[2])) return @"An animation is damaged.";
+				if (!AGASaneNumbers(curved ? [frame subarrayWithRange:NSMakeRange(0, 2)] : frame, 2, 0xffffff)) return @"An animation is damaged.";
 			}
 		}
 		NSString *elementError = AGAScriptError(element);

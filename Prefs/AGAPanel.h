@@ -10,7 +10,7 @@
 @property (nonatomic, copy) void (^closed)(void);
 // hides the panel while a script plays, for this many seconds or until a tap
 @property (nonatomic, copy) void (^stepAside)(double seconds);
-// "add", "select", "text", "script", "pen"
+// "add", "select", "text", "script", "pen", "graph"
 - (void)show:(NSString *)page;
 // the current page's height on the 390 wide design grid
 - (CGFloat)pageHeight;
@@ -19,4 +19,6 @@
 - (NSArray<NSString *> *)keyframeKeys;
 // the page that suits the selected element
 - (void)showSpecial;
+// the playhead moved or the keyframes changed
+- (void)timeChanged;
 @end

@@ -118,6 +118,12 @@ static inline BOOL AGAIsPlainNull(NSDictionary *element) {
 - (NSNumber *)keyTimeOf:(NSDictionary *)element within:(double)tolerance;
 // removes every property's keyframe at this time
 - (void)removeKeysAt:(double)time of:(NSMutableDictionary *)element;
+// easing between two keyframes, see AGAGraph.h. YES when some property has two
+- (BOOL)hasTransition:(NSDictionary *)element;
+// the curve of the transition at the playhead, nil when it is linear
+- (NSDictionary *)graphOf:(NSDictionary *)element;
+// sets it on every animated property, nil goes back to linear. Doesn't save
+- (void)setGraph:(NSDictionary *)graph of:(NSMutableDictionary *)element;
 - (void)splitSelected;
 - (void)trimSelected:(BOOL)keepLater;
 

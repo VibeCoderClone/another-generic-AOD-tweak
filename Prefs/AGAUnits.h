@@ -49,10 +49,14 @@ static inline NSDictionary *AGAConvertElement(NSDictionary *element, CGSize canv
 	NSMutableDictionary *keys = [element[@"keys"] mutableCopy];
 	void (^convert)(NSString *, double, double) = ^(NSString *key, double by, double shift) {
 		if (result[key]) result[key] = AGAConvertNumber(result[key], by, shift, store);
-		// keyframes are [time, value]
+		// keyframes are [time, value] with an optional curve, which has no units
 		if (!keys[key]) return;
 		NSMutableArray *track = [NSMutableArray array];
-		for (NSArray *frame in keys[key]) [track addObject:@[frame[0], AGAConvertNumber(frame[1], by, shift, store)]];
+		for (NSArray *frame in keys[key]) {
+			NSMutableArray *converted = [frame mutableCopy];
+			converted[1] = AGAConvertNumber(frame[1], by, shift, store);
+			[track addObject:[converted copy]];
+		}
 		keys[key] = [track copy];
 	};
 	convert(@"x", canvas.width, halfW);

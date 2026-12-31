@@ -2,11 +2,13 @@
 #import "AGAControls.h"
 #import "AGAScript.h"
 #import "AGAInspector.h"
+#import "AGAGraphPage.h"
 #import "AGADesignIcons.h"
 #import "AGALog.h"
 
 @implementation AGAPanel {
 	__weak UIButton *_letter;
+	__weak AGAGraphPage *_graph;
 	UIView *_page;
 	NSString *_name, *_tab, *_group, *_tool, *_colorKey, *_section;
 	NSUInteger _stop;
@@ -38,6 +40,7 @@
 
 // the select page is short, so the selected track shows above it
 - (CGFloat)pageHeight {
+	if ([_name isEqual:@"graph"]) return 400;
 	return [_name isEqual:@"select"] && !AGAIsPlainNull(_canvas.selected) ? 272 : 380;
 }
 
@@ -56,7 +59,7 @@
 	NSDictionary *builders = @{@"add": @"buildAdd", @"select": @"buildSelect", @"text": @"buildText", @"edges": @"buildEdges",
 		@"background": @"buildBackground", @"overflow": @"buildOverflow", @"effect": @"buildEffect", @"pen": @"buildPen", @"hand": @"buildHand",
 		@"script": @"buildScript", @"speed": @"buildSpeed", @"volume": @"buildVolume", @"color": @"buildColor", @"blend": @"buildBlend",
-		@"move": @"buildMove", @"presets": @"buildPresets"};
+		@"move": @"buildMove", @"presets": @"buildPresets", @"graph": @"buildGraph"};
 	SEL builder = NSSelectorFromString(builders[page] ?: @"buildSelect");
 	((void (*)(id, SEL))[self methodForSelector:builder])(self, builder);
 	[self setNeedsLayout];
@@ -85,6 +88,8 @@
 	NSDictionary *element = _canvas.selected;
 	NSString *page = self.hidden ? @"select" : _name, *type = element[@"type"];
 	if (!element || [@[@"add", @"pen", @"hand", @"script"] containsObject:page]) return @[];
+	// on the graph, the keyframe button keys what is animated already
+	if ([page isEqual:@"graph"] && [element[@"keys"] count]) return [element[@"keys"] allKeys];
 	if ([type isEqual:@"audio"]) return @[@"volume", @"speed"];
 	if (AGAIsPlainNull(element)) return @[@"x", @"y", @"w", @"h"];
 	BOOL label = [type isEqual:@"time"] || [type isEqual:@"date"];
@@ -928,6 +933,19 @@
 	} else {
 		[self ruler:CGRectMake(80, 160, 298, 64) key:@"skewX" format:@"X %.0f\u00b0" min:-INFINITY max:INFINITY step:1];
 	}
+}
+
+#pragma mark - Graph
+
+- (void)buildGraph {
+	AGAGraphPage *graph = [[AGAGraphPage alloc] initWithCanvas:_canvas];
+	[_page addSubview:graph];
+	_graph = graph;
+	[self back:@"select"];
+}
+
+- (void)timeChanged {
+	if (!self.hidden && [_name isEqual:@"graph"]) [_graph reload];
 }
 
 #pragma mark - Presets

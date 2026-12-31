@@ -1,4 +1,5 @@
 #import "AGACanvas.h"
+#import "AGAGraph.h"
 #import "AGALog.h"
 #import "AGADesignIcons.h"
 #import <AVFoundation/AVFoundation.h>
@@ -411,7 +412,15 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 		double from = [track[i - 1][0] doubleValue], to = [track[i][0] doubleValue];
 		if (_time > to) continue;
 		double a = [track[i - 1][1] doubleValue], b = [track[i][1] doubleValue];
-		return @(a + (b - a) * (_time - from) / MAX(to - from, 0.001));
+		double progress = (_time - from) / MAX(to - from, 0.001);
+		// a curve belongs to the keyframe it starts at
+		NSDictionary *graph = track[i - 1].count > 2 ? track[i - 1][2] : nil;
+		if (graph && _time < to) progress = AGAGraphProgress(graph[@"d"], progress);
+		double value = a + (b - a) * progress;
+		// overshooting must not turn sizes negative or push percentages past their end
+		if (graph && a >= 0 && b >= 0 && ![@[@"x", @"y", @"z", @"rot", @"skewX", @"bgX", @"bgY", @"panX", @"panY"] containsObject:key]) value = MAX(0, value);
+		if (graph && ([key isEqual:@"alpha"] || [key isEqual:@"volume"])) value = MIN(100, value);
+		return @(value);
 	}
 	return track.lastObject[1];
 }
@@ -419,10 +428,13 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 - (void)key:(NSString *)key value:(id)value of:(NSMutableDictionary *)element {
 	NSMutableDictionary *keys = [NSMutableDictionary dictionaryWithDictionary:element[@"keys"] ?: @{}];
 	NSMutableArray *track = [NSMutableArray arrayWithArray:keys[key] ?: @[]];
+	NSDictionary *graph = nil;
 	for (NSArray *frame in [track copy]) {
-		if (fabs([frame[0] doubleValue] - _time) < 0.05) [track removeObject:frame];
+		if (fabs([frame[0] doubleValue] - _time) >= 0.05) continue;
+		if (frame.count > 2) graph = frame[2];
+		[track removeObject:frame];
 	}
-	[track addObject:@[@(_time), value]];
+	[track addObject:graph ? @[@(_time), value, graph] : @[@(_time), value]];
 	[track sortUsingComparator:^(NSArray *a, NSArray *b) { return [a[0] compare:b[0]]; }];
 	keys[key] = [track copy];
 	element[@"keys"] = [keys copy];
@@ -473,6 +485,42 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 	if (keys.count) element[@"keys"] = [keys copy];
 	else [element removeObjectForKey:@"keys"];
 	[self save];
+}
+
+// the keyframe that starts the transition at the playhead, or the nearest one
+static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
+	NSUInteger i = 0;
+	while (i + 2 < track.count && [track[i + 1][0] doubleValue] <= time + 0.05) i++;
+	return i;
+}
+
+- (BOOL)hasTransition:(NSDictionary *)element {
+	for (NSArray *track in [element[@"keys"] allValues]) {
+		if (track.count > 1) return YES;
+	}
+	return NO;
+}
+
+- (NSDictionary *)graphOf:(NSDictionary *)element {
+	for (NSString *key in [[element[@"keys"] allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+		NSArray<NSArray *> *track = element[@"keys"][key];
+		if (track.count < 2) continue;
+		NSArray *frame = track[AGATransition(track, _time)];
+		if (frame.count > 2) return frame[2];
+	}
+	return nil;
+}
+
+- (void)setGraph:(NSDictionary *)graph of:(NSMutableDictionary *)element {
+	NSMutableDictionary *keys = [NSMutableDictionary dictionaryWithDictionary:element[@"keys"] ?: @{}];
+	for (NSString *key in keys.allKeys) {
+		NSMutableArray<NSArray *> *track = [keys[key] mutableCopy];
+		if (track.count < 2) continue;
+		NSUInteger i = AGATransition(track, _time);
+		track[i] = graph ? @[track[i][0], track[i][1], graph] : @[track[i][0], track[i][1]];
+		keys[key] = [track copy];
+	}
+	if (keys.count) element[@"keys"] = [keys copy];
 }
 
 - (BOOL)onAir:(NSDictionary *)element {
