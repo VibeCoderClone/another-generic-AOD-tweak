@@ -1,4 +1,5 @@
 #import "AGACredits.h"
+#import "AGADesignIcons.h"
 
 // Every library shipped in the package: name, licence, text file in Resources. Add new ones here
 static NSArray<NSArray<NSString *> *> *AGALibraries(void) {
@@ -25,13 +26,6 @@ static NSArray<NSArray<NSString *> *> *AGALibraries(void) {
 	text.font = [UIFont systemFontOfSize:15];
 	text.textContainerInset = UIEdgeInsetsMake(16, 12, 16, 12);
 	text.text = self.body;
-	// the confession goes in small print
-	NSRange tiny = [self.body rangeOfString:@"(that i -steal- from)"];
-	if (tiny.location != NSNotFound) {
-		NSMutableAttributedString *styled = [text.attributedText mutableCopy];
-		[styled addAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:10], NSForegroundColorAttributeName: UIColor.secondaryLabelColor} range:tiny];
-		text.attributedText = styled;
-	}
 	[self.view addSubview:text];
 }
 @end
@@ -46,17 +40,103 @@ static NSString *AGALicenseText(NSString *file) {
 	return [text stringByReplacingOccurrencesOfString:@"={20,}" withString:@"———" options:NSRegularExpressionSearch range:NSMakeRange(0, text.length)];
 }
 
+#pragma mark - Thank you
+
+// a cup with handles, a stem and a foot, each thank you puts its own thing on the cup
+#define AGA_CUP @"M 7 3 L 17 3 L 17 9 C 17 11.76 14.76 14 12 14 C 9.24 14 7 11.76 7 9 Z "
+#define AGA_STAND @"M 7 5 L 4 5 C 4 8 5 10 7.5 10.5 M 17 5 L 20 5 C 20 8 19 10 16.5 10.5 M 12 14 L 12 18 M 9 21 L 10 18 L 14 18 L 15 21 M 7 21 L 17 21 "
+
+// name, icon file in Resources, what it is thanked for, trophy color, trophy path on a 24x24 grid
+static NSArray<NSArray *> *AGAThanks(void) {
+	return @[
+		@[@"Lucide", @"thanks-lucide", @"For every crisp little icon in this tweak", @0xf2b35b,
+			AGA_CUP AGA_STAND @"M 12 5 C 12.4 7.1 12.9 7.6 15 8 C 12.9 8.4 12.4 8.9 12 11 C 11.6 8.9 11.1 8.4 9 8 C 11.1 7.6 11.6 7.1 12 5 Z"],
+		@[@"LuaJIT", @"thanks-luajit", @"For running your scripts blazingly fast", @0x6f9ceb,
+			AGA_CUP AGA_STAND @"M 13 4.5 L 9.5 9 L 12 9 L 11 12.5 L 14.5 7.5 L 12 7.5 Z"],
+		@[@"Alight Motion", @"thanks-alightmotion", @"For the timeline and keyframe ideas I happily \u201cborrowed\u201d", @0x5fc48a,
+			AGA_CUP AGA_STAND @"M 9.5 6.5 L 11 8 L 9.5 9.5 L 8 8 Z M 14.5 6.5 L 16 8 L 14.5 9.5 L 13 8 Z M 11 8 L 13 8"],
+		@[@"LastLook", @"thanks-lastlook", @"For showing what an Always On Display could look like", @0xc58be0,
+			AGA_CUP AGA_STAND @"M 8.5 8 C 10.5 5 13.5 5 15.5 8 C 13.5 11 10.5 11 8.5 8 Z M 13 8 C 13 8.55 12.55 9 12 9 C 11.45 9 11 8.55 11 8 C 11 7.45 11.45 7 12 7 C 12.55 7 13 7.45 13 8 Z"],
+		@[@"AlwaysLit", @"thanks-alwayslit", @"For the inspiration that kept the lights on", @0xf0d264,
+			AGA_CUP AGA_STAND @"M 13 5 C 11 5.3 9.5 6.8 9.5 8.5 C 9.5 10.4 11 11.8 13 11.8 C 14 11.8 14.8 11.5 15.3 11 C 12.5 11 11.5 7 13 5 Z"],
+		// code brackets for handles and a pen nib for a stem
+		@[@"Claude", @"thanks-claude", @"For helping with the design, the code and that screenshot bug", @0xd97757,
+			AGA_CUP @"M 5 5 L 1.5 8.5 L 5 12 M 19 5 L 22.5 8.5 L 19 12 M 10.5 14 L 10.5 18 L 12 20 L 13.5 18 L 13.5 14 M 10.5 18 L 13.5 18 M 7 20 L 10.5 20 M 13.5 20 L 17 20 L 17 22 L 7 22 L 7 20"],
+	];
+}
+
+// the icon from Resources, cut to a rounded square
+static UIImage *AGAThanksIcon(NSString *file, CGFloat side) {
+	UIImage *icon = [UIImage imageNamed:file inBundle:[NSBundle bundleForClass:AGATextPage.class] compatibleWithTraitCollection:nil];
+	return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+		CGRect all = CGRectMake(0, 0, side, side);
+		[[UIBezierPath bezierPathWithRoundedRect:all cornerRadius:side / 4] addClip];
+		[icon drawInRect:all];
+	}];
+}
+
+// one thank you: icon and name, a trophy, what it is for
+@interface AGAThanksPage : AGAPage
+@property (nonatomic, strong) NSArray *entry;
+@end
+
+@implementation AGAThanksPage
+- (UILabel *)label:(NSString *)text size:(CGFloat)size {
+	UILabel *label = [UILabel new];
+	UIFont *font = [UIFont systemFontOfSize:size weight:UIFontWeightSemibold];
+	UIFontDescriptor *serif = [font.fontDescriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignSerif];
+	label.font = serif ? [UIFont fontWithDescriptor:serif size:size] : font;
+	label.text = text;
+	label.textColor = UIColor.whiteColor;
+	label.textAlignment = NSTextAlignmentCenter;
+	label.numberOfLines = 0;
+	return label;
+}
+- (void)viewDidLoad {
+	[super viewDidLoad];
+	self.view.backgroundColor = UIColor.blackColor;
+
+	UIImageView *icon = [[UIImageView alloc] initWithImage:AGAThanksIcon(self.entry[1], 56)];
+	UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[icon, [self label:self.entry[0] size:34]]];
+	header.spacing = 12;
+	header.alignment = UIStackViewAlignmentCenter;
+
+	UIImage *cup = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(200, 200)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+		CGContextScaleCTM(context.CGContext, 200.0 / 24, 200.0 / 24);
+		UIBezierPath *path = AGAParsePath(self.entry[4]);
+		path.lineWidth = 1;
+		path.lineCapStyle = kCGLineCapRound;
+		path.lineJoinStyle = kCGLineJoinRound;
+		[AGAColor([self.entry[3] unsignedIntValue]) setStroke];
+		[path stroke];
+	}];
+	UIImageView *trophy = [[UIImageView alloc] initWithImage:cup];
+
+	UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[header, trophy, [self label:self.entry[2] size:18]]];
+	stack.axis = UILayoutConstraintAxisVertical;
+	stack.alignment = UIStackViewAlignmentCenter;
+	stack.spacing = 24;
+	stack.translatesAutoresizingMaskIntoConstraints = NO;
+	[self.view addSubview:stack];
+	[NSLayoutConstraint activateConstraints:@[
+		[stack.centerYAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.centerYAnchor],
+		[stack.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:32],
+		[stack.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-32],
+	]];
+}
+@end
+
 #pragma mark - Lists
 
 @interface AGACreditsController () <UITableViewDataSource, UITableViewDelegate>
-// NO: the Credits page, YES: the list of libraries under License
-@property (nonatomic) BOOL licenses;
+// neither: the Credits page. Otherwise the list under License or under Thank you
+@property (nonatomic) BOOL licenses, thanks;
 @end
 
 @implementation AGACreditsController
 - (void)viewDidLoad {
 	[super viewDidLoad];
-	self.title = self.licenses ? @"License" : @"Credits";
+	self.title = self.licenses ? @"License" : self.thanks ? @"Thank you" : @"Credits";
 	UITableView *table = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
 	table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 	table.dataSource = self;
@@ -64,7 +144,7 @@ static NSString *AGALicenseText(NSString *file) {
 	[self.view addSubview:table];
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-	return self.licenses ? AGALibraries().count : 2;
+	return self.licenses ? AGALibraries().count : self.thanks ? AGAThanks().count : 2;
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
@@ -72,6 +152,9 @@ static NSString *AGALicenseText(NSString *file) {
 	if (self.licenses) {
 		cell.textLabel.text = AGALibraries()[path.row][0];
 		cell.detailTextLabel.text = AGALibraries()[path.row][1];
+	} else if (self.thanks) {
+		cell.textLabel.text = AGAThanks()[path.row][0];
+		cell.imageView.image = AGAThanksIcon(AGAThanks()[path.row][1], 28);
 	} else {
 		cell.textLabel.text = path.row == 0 ? @"License" : @"Thank you";
 		cell.imageView.image = path.row == 0 ? AGATile(@"scroll-text", AGA_GRAY) : AGATile(@"star", AGA_GRAY);
@@ -80,25 +163,21 @@ static NSString *AGALicenseText(NSString *file) {
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
 	[table deselectRowAtIndexPath:path animated:YES];
-	if (!self.licenses && path.row == 0) {
-		AGACreditsController *list = [AGACreditsController new];
-		list.licenses = YES;
-		[self.navigationController pushViewController:list animated:YES];
-		return;
-	}
-	AGATextPage *page = [AGATextPage new];
-	if (self.licenses) {
+	if (self.thanks) {
+		AGAThanksPage *page = [AGAThanksPage new];
+		page.title = @"Thank you";
+		page.entry = AGAThanks()[path.row];
+		[self.navigationController pushViewController:page animated:YES];
+	} else if (self.licenses) {
+		AGATextPage *page = [AGATextPage new];
 		page.title = AGALibraries()[path.row][0];
 		page.body = AGALicenseText(AGALibraries()[path.row][2]);
+		[self.navigationController pushViewController:page animated:YES];
 	} else {
-		page.title = @"Thank you";
-		page.body = @"Big thank you to :\n"
-			@"Lucide - for the amazing icon.\n"
-			@"LuaJIT - for blazingly fast lua execution\n"
-			@"Alight Motion, LastLook and AlwaysLit - for the amazing design. (that i -steal- from)\n"
-			@"Claude - for helping out with the design and code.\n"
-			@"And YOU - thank you for using this dogshit tweak :)";
+		AGACreditsController *list = [AGACreditsController new];
+		list.licenses = path.row == 0;
+		list.thanks = path.row == 1;
+		[self.navigationController pushViewController:list animated:YES];
 	}
-	[self.navigationController pushViewController:page animated:YES];
 }
 @end
