@@ -609,10 +609,10 @@ static UIImage *agaWallpaper(void) {
 	_ask = nil;
 }
 - (void)loadWallpaper {
-	// looking for it takes a moment, so only every 10 minutes
+	// looked up on every opening, the user may have changed it. viewDidLoad and start share one look
 	static UIImage *wallpaper;
 	static CFTimeInterval looked;
-	if (!wallpaper || CACurrentMediaTime() - looked > 600) {
+	if (!wallpaper || CACurrentMediaTime() - looked > 5) {
 		UIImage *found = agaWallpaper();
 		if (found) {
 			wallpaper = found;
