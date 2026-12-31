@@ -1,6 +1,7 @@
 #import "AGACredits.h"
 #import "AGADesignIcons.h"
 #import "Trophies/AGATrophyLucide.h"
+#import "Trophies/AGATrophyLuaJIT.h"
 
 // Every library shipped in the package: name, licence, text file in Resources. Add new ones here
 static NSArray<NSArray<NSString *> *> *AGALibraries(void) {
@@ -54,7 +55,7 @@ static NSArray<NSArray *> *AGAThanks(void) {
 		@[@"Lucide", @"thanks-lucide", @"For every crisp little icon in this tweak", @0xf2b35b,
 			@""],
 		@[@"LuaJIT", @"thanks-luajit", @"For running your scripts blazingly fast", @0x6f9ceb,
-			AGA_CUP AGA_STAND @"M 13 4.5 L 9.5 9 L 12 9 L 11 12.5 L 14.5 7.5 L 12 7.5 Z"],
+			@""],
 		@[@"Alight Motion", @"thanks-alightmotion", @"For the timeline and keyframe ideas I happily \u201cborrowed\u201d", @0x5fc48a,
 			AGA_CUP AGA_STAND @"M 9.5 6.5 L 11 8 L 9.5 9.5 L 8 8 Z M 14.5 6.5 L 16 8 L 14.5 9.5 L 13 8 Z M 11 8 L 13 8"],
 		@[@"LastLook", @"thanks-lastlook", @"For showing what an Always On Display could look like", @0xc58be0,
@@ -107,6 +108,8 @@ static UIImage *AGAThanksIcon(NSString *file, CGFloat side) {
 	UIImage *cup;
 	if ([self.entry[0] isEqualToString:@"Lucide"]) {
 		cup = AGATrophyLucide(220, color);
+	} else if ([self.entry[0] isEqualToString:@"LuaJIT"]) {
+		cup = AGATrophyLuaJIT(220, color);
 	} else {
 		cup = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(200, 200)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
 			CGContextScaleCTM(context.CGContext, 200.0 / 24, 200.0 / 24);
