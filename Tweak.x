@@ -192,15 +192,40 @@ static void agaTapped(NSString *reason);
 
 #pragma mark - Wallpaper
 
+// iOS keeps blurred copies of the wallpaper beside the sharp one
+static BOOL agaIsBlurClass(UIView *view) {
+	NSString *name = NSStringFromClass(view.class);
+	return [view isKindOfClass:UIVisualEffectView.class] || [name containsString:@"Blur"] || [name containsString:@"Effect"]
+		|| [name containsString:@"Material"] || [name containsString:@"Backdrop"];
+}
+
+// whether a capture of this view would come out blurred
+static BOOL agaShowsBlur(UIView *view) {
+	if (view.hidden || view.alpha < 0.01) return NO;
+	if (agaIsBlurClass(view)) return YES;
+	for (id filter in view.layer.filters) {
+		if ([[filter description] rangeOfString:@"blur" options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
+	}
+	for (UIView *child in view.subviews) {
+		if (agaShowsBlur(child)) return YES;
+	}
+	return NO;
+}
+
 // views that hold or show the wallpaper. iOS keeps changing where it lives, so look for them
 static void agaFindWallpaper(UIView *view, NSMutableArray<UIImage *> *images, NSMutableArray<UIView *> *drawn) {
+	// nothing inside a blur is worth taking
+	if (agaIsBlurClass(view)) return;
 	NSString *name = NSStringFromClass(view.class);
 	if ([name containsString:@"Wallpaper"] || [name containsString:@"Poster"]) {
 		for (NSString *key in @[@"wallpaperImage", @"_displayedImage"]) {
 			if (![view respondsToSelector:NSSelectorFromString(key)]) continue;
 			@try {
 				id value = [view valueForKey:key];
-				if ([value isKindOfClass:UIImage.class]) [images addObject:value];
+				if ([value isKindOfClass:UIImage.class]) {
+					AGALog(@"wallpaper: found %@ of %@", key, name);
+					[images addObject:value];
+				}
 			} @catch (NSException *exception) {}
 		}
 		CGSize size = view.bounds.size, screen = UIScreen.mainScreen.bounds.size;
@@ -253,7 +278,12 @@ static UIImage *agaWallpaper(void) {
 	}
 	UIImage *stored = agaStoredWallpaper();
 	if (stored && !agaIsBlack(stored)) return stored;
-	for (UIView *view in drawn) {
+	// innermost first, outer views are more likely to have a blur laid over them
+	for (UIView *view in drawn.reverseObjectEnumerator) {
+		if (agaShowsBlur(view)) {
+			AGALog(@"wallpaper: %@ skipped, it is blurred", view.class);
+			continue;
+		}
 		__block BOOL whole = NO;
 		// the view can be larger than the screen and off centre (parallax), so keep its place
 		CGRect screen = (CGRect){CGPointZero, UIScreen.mainScreen.bounds.size};
