@@ -1,3 +1,4 @@
+#import "AGAHUD.h"
 #import <Preferences/PSViewController.h>
 #import <sys/utsname.h>
 #import "AGALog.h"
@@ -178,7 +179,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	return 4;
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-	return [@[@3, @12, @2, @5][section] integerValue];
+	return [@[@3, @12, @2, @6][section] integerValue];
 }
 - (NSString *)headerForSection:(NSInteger)section {
 	return @[@"", @"Performance", @"Experimental", @"Get help"][section];
@@ -212,8 +213,20 @@ static UIImage *AGARowIcon(NSString *name) {
 	cell.accessoryView = toggle;
 	return cell;
 }
+- (void)viewDidAppear:(BOOL)animated {
+	[super viewDidAppear:animated];
+	[self showProfiler];
+}
 - (void)toggled:(UISwitch *)toggle {
 	AGASet(toggle.accessibilityIdentifier, @(toggle.on));
+	if ([toggle.accessibilityIdentifier isEqual:@"cpuProfiler"]) [self showProfiler];
+}
+// on the window, so it stays over the editor too
+- (void)showProfiler {
+	UIWindow *window = self.view.window;
+	UIView *shown = [window viewWithTag:AGA_HUD_TAG];
+	if (![AGAGet(@"cpuProfiler", @NO) boolValue]) [shown removeFromSuperview];
+	else if (!shown) [window addSubview:[[AGAHUD alloc] initWithFrame:CGRectMake(8, window.safeAreaInsets.top + 48, 0, 0)]];
 }
 // a boxed time on the right, tapping it opens the hour and minute wheels.
 // The hour is stored under key (as before), the minutes under key + "Minute"
@@ -285,6 +298,7 @@ static UIImage *AGARowIcon(NSString *name) {
 		test.accessibilityTraits = UIAccessibilityTraitButton;
 		return test;
 	}
+	if (path.row == 5) return [self switchCell:@"CPU profiler" icon:AGARowIcon(@"cpu") subtitle:@"CPU and memory overlay, also on AOD" key:@"cpuProfiler" fallback:NO];
 	if (path.row == 4) return [self switchCell:@"Enable Logging" icon:AGARowIcon(@"scroll-text") subtitle:@"Verbose, for bug reports" key:@"logging" fallback:NO];
 	UITableViewCell *cell = [[AGACell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 	cell.textLabel.text = @[@"Dump log", @"Dump sysinfo", @"View verbose log", @"Wipe log"][path.row];

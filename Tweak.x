@@ -9,6 +9,7 @@
 #import <mach/mach.h>
 #import <ptrauth.h>
 #import <CoreMotion/CoreMotion.h>
+#import "Prefs/AGAHUD.h"
 #import "Prefs/AGACanvas.h"
 #import "Prefs/AGALog.h"
 #import "Prefs/AGAScript.h"
@@ -338,6 +339,7 @@ static UIImage *agaWallpaper(void) {
 	}];
 	[NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
 	[self startScripts];
+	if ([agaPref(@"cpuProfiler") boolValue]) [self.view addSubview:[[AGAHUD alloc] initWithFrame:CGRectMake(12, 56, 0, 0)]];
 }
 
 #pragma mark Scripts
@@ -487,6 +489,7 @@ static UIImage *agaWallpaper(void) {
 	// the wallpaper and anything covering the screen stay put, or their edges show
 	_canvas.drift = CGPointMake(offsets[_step][0], offsets[_step][1]);
 	_shown.transform = CGAffineTransformMakeTranslation(offsets[_step][0], offsets[_step][1]);
+	[self.view viewWithTag:AGA_HUD_TAG].transform = CGAffineTransformMakeTranslation(offsets[_step][0], offsets[_step][1]);
 	AGALog(@"anti burn-in: offset=(%d, %d)", offsets[_step][0], offsets[_step][1]);
 }
 - (void)tick {
@@ -605,6 +608,7 @@ static UIImage *agaWallpaper(void) {
 	_wallpaper.hidden = covered;
 	if (covered) [self cancelAsk];
 	_shown.hidden = covered;
+	[self.view viewWithTag:AGA_HUD_TAG].hidden = covered;
 	if (covered) [_canvas stopMedia];
 	else [_canvas resumeMedia];
 }
