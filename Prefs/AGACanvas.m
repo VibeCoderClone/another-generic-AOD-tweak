@@ -246,12 +246,12 @@ static UIImage *AGAGif(NSString *path) {
 		_content.owner = self;
 		_content.opaque = NO;
 		_content.backgroundColor = UIColor.clearColor;
-		_window_ = [UIView new];
-		_window_.clipsToBounds = YES;
+		_frameBox = [UIView new];
+		_frameBox.clipsToBounds = YES;
 		_processed = [UIImageView new];
 		_processed.hidden = YES;
 		[self addSubview:_stage];
-		for (UIView *view in @[_content, _window_, _processed]) [_stage addSubview:view];
+		for (UIView *view in @[_content, _frameBox, _processed]) [_stage addSubview:view];
 	}
 	return self;
 }
@@ -261,7 +261,7 @@ static UIImage *AGAGif(NSString *path) {
 	_stage.frame = all;
 	_content.frame = all;
 	_processed.frame = all;
-	_window_.frame = CGRectInset(all, _spill, _spill);
+	_frameBox.frame = CGRectInset(all, _spill, _spill);
 }
 @end
 
