@@ -17,6 +17,8 @@
 	NSUInteger _stop;
 	// a gradient point's colour is open, it stays until "back"
 	BOOL _colouring;
+	// the "Mark as" list is showing
+	BOOL _marking;
 	// the effect whose settings are showing, -1 for none
 	NSInteger _openEffect;
 }
@@ -48,7 +50,7 @@
 
 // the select page is short, so the selected track shows above it
 - (CGFloat)pageHeight {
-	if ([_name isEqual:@"graph"] || [_name isEqual:@"effect"]) return 400;
+	if ([@[@"graph", @"effect", @"marker"] containsObject:_name ?: @""]) return 400;
 	return [_name isEqual:@"select"] && !AGAIsPlainNull(_canvas.selected) ? 272 : 380;
 }
 
@@ -61,6 +63,7 @@
 	BOOL opening = self.hidden;
 	if (![page isEqual:@"effect"]) _openEffect = -1;
 	if (![page isEqual:@"color"]) _colouring = NO;
+	if (![page isEqual:@"marker"]) _marking = NO;
 	_name = page;
 	[_page removeFromSuperview];
 	_page = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 380)];
@@ -69,7 +72,7 @@
 	NSDictionary *builders = @{@"add": @"buildAdd", @"select": @"buildSelect", @"text": @"buildText", @"edges": @"buildEdges",
 		@"background": @"buildBackground", @"overflow": @"buildOverflow", @"effect": @"buildEffect", @"pen": @"buildPen", @"hand": @"buildHand",
 		@"script": @"buildScript", @"speed": @"buildSpeed", @"volume": @"buildVolume", @"color": @"buildColor", @"blend": @"buildBlend",
-		@"move": @"buildMove", @"graph": @"buildGraph"};
+		@"move": @"buildMove", @"graph": @"buildGraph", @"marker": @"buildMarker"};
 	SEL builder = NSSelectorFromString(builders[page] ?: @"buildSelect");
 	((void (*)(id, SEL))[self methodForSelector:builder])(self, builder);
 	[self setNeedsLayout];
@@ -107,7 +110,7 @@
 - (NSArray<NSString *> *)keyframeKeys {
 	NSDictionary *element = _canvas.selected;
 	NSString *page = self.hidden ? @"select" : _name, *type = element[@"type"];
-	if (!element || [@[@"add", @"pen", @"hand", @"script"] containsObject:page]) return @[];
+	if (!element || [@[@"add", @"pen", @"hand", @"script", @"marker"] containsObject:page]) return @[];
 	// on the graph, the keyframe button keys what is animated already
 	if ([page isEqual:@"graph"] && [element[@"keys"] count]) return [element[@"keys"] allKeys];
 	if ([type isEqual:@"audio"]) return @[@"volume", @"speed"];
@@ -131,6 +134,7 @@
 	NSDictionary *element = _canvas.selected;
 	NSString *type = element[@"type"];
 	if ([@[@"text", @"time", @"date"] containsObject:type ?: @""]) [self show:@"text"];
+	else if (element[@"mark"]) [self show:@"marker"];
 	else if ([type isEqual:@"null"]) [self show:@"script"];
 	else if ([element[@"vector"] boolValue]) [self show:@"pen"];
 	// shapes have no special page for now, the button does nothing
@@ -312,9 +316,13 @@
 			[weakSelf show:@"select"];
 		}];
 	} else {
-		[self tile:CGRectMake(16, 72, 358, 292) title:@"Script" icon:@"script" tap:^{
+		[self tile:CGRectMake(16, 72, 358, 140) title:@"Script" icon:@"script" tap:^{
 			[weakSelf.canvas add:@"null" frame:[weakSelf middleFrame:CGSizeMake(40, 40)] extra:@{@"name": @"Script"}];
 			[weakSelf show:@"script"];
+		}];
+		[self tile:CGRectMake(16, 224, 358, 140) title:@"Marker" icon:@"marker" tap:^{
+			[weakSelf.canvas add:@"null" frame:[weakSelf middleFrame:CGSizeMake(40, 40)] extra:@{@"name": @"Marker", @"mark": @"start"}];
+			[weakSelf show:@"select"];
 		}];
 	}
 }
@@ -737,6 +745,52 @@
 		then();
 	}]];
 	[_host presentViewController:alert animated:YES completion:nil];
+}
+
+#pragma mark - Marker
+
+- (void)buildMarker {
+	__weak __typeof__(self) weakSelf = self;
+	NSMutableDictionary *element = _canvas.selected;
+	[self round:CGRectMake(16, 16, 44, 44) icon:@"marker" on:NO tap:^{}].accessibilityLabel = @"Marker";
+	[self back:@"select"];
+	NSArray *titles = @[@"Start", @"Loop", @"End"], *marks = @[@"start", @"loop", @"end"];
+	NSUInteger chosen = [marks indexOfObject:element[@"mark"] ?: @"start"];
+	if (chosen == NSNotFound) chosen = 0;
+	AGAText(_page, CGRectMake(95, 150, 200, 20), @"Mark as", 15, AGAColor(AGA_MUTED));
+	BOOL open = _marking;
+	UIButton *field = [self tile:CGRectMake(95, 182, 200, 44) title:nil icon:nil tap:^{
+		__typeof__(self) me = weakSelf;
+		if (!me) return;
+		me->_marking = !open;
+		[me rebuild];
+	}];
+	field.accessibilityLabel = [@"Mark as: " stringByAppendingString:titles[chosen]];
+	AGAText(field, CGRectMake(16, 0, 140, 44), titles[chosen], 15, UIColor.whiteColor).textAlignment = NSTextAlignmentLeft;
+	AGAText(field, CGRectMake(160, 0, 24, 44), open ? @"\u2303" : @"\u2304", 15, UIColor.whiteColor);
+	if (!open) return;
+	field.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+	UIView *list = [[UIView alloc] initWithFrame:CGRectMake(95, 226, 200, 138)];
+	list.backgroundColor = AGAColor(AGA_TILE);
+	list.layer.cornerRadius = 22;
+	list.layer.maskedCorners = kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+	[_page addSubview:list];
+	UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 1)];
+	line.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+	[list addSubview:line];
+	for (NSUInteger i = 0; i < 3; i++) {
+		UIButton *row = AGAButton(list, CGRectMake(0, i * 44, 200, 44), nil, nil, ^(UIButton *sender) {
+			__typeof__(self) me = weakSelf;
+			if (!me) return;
+			me->_marking = NO;
+			element[@"mark"] = marks[i];
+			[me.canvas save];
+			[me rebuild];
+		});
+		row.accessibilityLabel = titles[i];
+		AGAText(row, CGRectMake(16, 0, 140, 44), titles[i], 15, UIColor.whiteColor).textAlignment = NSTextAlignmentLeft;
+		if (i == chosen) AGAText(row, CGRectMake(160, 0, 24, 44), @"\u2713", 15, UIColor.whiteColor);
+	}
 }
 
 #pragma mark - Color & Fill

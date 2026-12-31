@@ -332,6 +332,9 @@ static UIImage *AGAGif(NSString *path) {
 	NSMapTable *_live, *_animations;
 	CADisplayLink *_link, *_clock, *_pump;
 	CFTimeInterval _last;
+	// set while the End section plays on the way out
+	void (^_ended)(void);
+	double _endingAt;
 	// stopMedia was called, the frame pump must stay off
 	BOOL _stopped;
 }
@@ -635,9 +638,46 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	if (self.ticked) self.ticked(_time);
 }
 
+#pragma mark Markers
+
+// of the sections marked like this that end after "time", the one that ends first
+- (BOOL)section:(NSString *)mark after:(double)time from:(double *)from to:(double *)to {
+	BOOL found = NO;
+	double length = self.length;
+	for (NSDictionary *element in _elements) {
+		if (![element[@"mark"] isEqual:mark] || [self flag:@"hidden" of:element]) continue;
+		double start = [element[@"start"] doubleValue], duration = [element[@"duration"] doubleValue];
+		double end = duration > 0 ? MIN(start + duration, length) : length;
+		if (end - start < 0.1 || end <= time || (found && end >= *to)) continue;
+		*from = start;
+		*to = end;
+		found = YES;
+	}
+	return found;
+}
+
+// where playback stops or wraps: before the End section, which is kept for leaving
+- (double)finish {
+	double from = 0, to = 0;
+	return [self section:@"end" after:0 from:&from to:&to] && from > 0 ? from : self.length;
+}
+
+- (BOOL)playEnding:(void (^)(void))done {
+	double from = 0, to = 0;
+	if (![self section:@"end" after:0 from:&from to:&to] || from >= self.length - 0.05) return NO;
+	self.time = from;
+	[self play];
+	[self syncMedia];
+	_endingAt = to;
+	_ended = [done copy];
+	return YES;
+}
+
 - (void)play {
 	if (_clock) return;
-	if (_time >= self.length - 0.05) self.time = 0;
+	double finish = self.finish;
+	BOOL held = finish < self.length && fabs(_time - (finish - 0.001)) < 0.0005;
+	if (held || _time >= self.length - 0.05) self.time = 0;
 	_playing = YES;
 	_last = 0;
 	[self syncMedia];
@@ -663,6 +703,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 
 - (void)pause {
 	_playing = NO;
+	_ended = nil;
 	[_clock invalidate];
 	_clock = nil;
 	[self setNeedsDisplay];
@@ -671,15 +712,40 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 - (void)tick:(CADisplayLink *)link {
 	double next = _last ? _time + link.timestamp - _last : _time;
 	_last = link.timestamp;
-	double length = self.length;
-	if (next >= length && [_theme[@"loop"] boolValue] && length > 0) {
-		// round again, taking sound and video back with it
-		self.time = fmod(next, length);
+	if (_ended) {
+		if (next < _endingAt) {
+			self.time = next;
+			return;
+		}
+		void (^done)(void) = _ended;
+		self.time = _endingAt - 0.001;
+		[self pause];
+		done();
+		return;
+	}
+	// a Loop section repeats as soon as the playhead reaches its end
+	double from = 0, to = 0;
+	if ([self section:@"loop" after:_time from:&from to:&to] && next >= to) {
+		self.time = from + fmod(next - to, to - from);
 		[self syncMedia];
 		return;
 	}
-	// stop at the end of the timeline
-	if (next >= length) [self pause];
+	double length = self.length, finish = self.finish;
+	// already inside the End section, so play it out
+	if (_time >= finish) finish = length;
+	if (next >= finish && [_theme[@"loop"] boolValue] && finish > 0) {
+		// round again, but a Start section only plays the first time
+		double first = 0, intro = 0;
+		if (![self section:@"start" after:0 from:&first to:&intro] || intro >= finish - 0.1) intro = 0;
+		self.time = intro + fmod(next - finish, finish - intro);
+		[self syncMedia];
+		return;
+	}
+	// stop at the end, holding the last frame before the End section
+	if (next >= finish) {
+		next = finish < length ? finish - 0.001 : length;
+		[self pause];
+	}
 	self.time = next;
 }
 

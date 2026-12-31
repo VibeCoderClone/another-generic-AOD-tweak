@@ -267,6 +267,7 @@ static UIImage *agaWallpaper(void) {
 @interface AGAAODController : UIViewController
 - (void)setCovered:(BOOL)covered;
 - (void)start;
+- (BOOL)playOutro:(void (^)(void))done;
 @end
 @implementation AGAAODController {
 	AGACanvas *_canvas;
@@ -275,6 +276,8 @@ static UIImage *agaWallpaper(void) {
 	NSMutableArray<AGAElementScript *> *_scripts;
 	UILabel *_shown;
 	BOOL _stopped;
+	// the End section is playing, another tap leaves at once
+	BOOL _leaving;
 	UIImageView *_wallpaper;
 	NSUInteger _step; // of the burn-in walk, 0 is centred
 	CMMotionManager *_motion;
@@ -591,6 +594,11 @@ static UIImage *agaWallpaper(void) {
 	// looks again if nothing was found before the window went up, a fresh one is just reused
 	[self loadWallpaper];
 }
+- (BOOL)playOutro:(void (^)(void))done {
+	if (_leaving || agaCovered) return NO;
+	_leaving = [_canvas playEnding:done];
+	return _leaving;
+}
 - (void)setCovered:(BOOL)covered {
 	_canvas.hidden = covered;
 	_wallpaper.hidden = covered;
@@ -876,11 +884,21 @@ static BOOL agaBlankedByPocket(void) {
 	return agaCovered || agaSensorUsers > 0 || CACurrentMediaTime() - agaSensorReleased < 1.5;
 }
 
+// leaving by hand plays the End marker's section first
+static void agaLeave(NSString *reason) {
+	if (!agaWindow) return;
+	NSUInteger session = agaSession;
+	if ([(AGAAODController *)agaWindow.rootViewController playOutro:^{
+		if (session == agaSession) agaHide(reason);
+	}]) return;
+	agaHide(reason);
+}
+
 // a tap or the side button. From inside a pocket it must not wake anything, even
 // between two checks, and coming out of the pocket it brings the AOD back first
 static void agaTapped(NSString *reason) {
 	if (![agaPref(@"pocketDetection") boolValue]) {
-		agaHide(reason);
+		agaLeave(reason);
 		return;
 	}
 	NSUInteger session = agaSession;
@@ -890,7 +908,7 @@ static void agaTapped(NSString *reason) {
 		if (session != agaSession) return;
 		if (near) agaSetCovered(YES);
 		else if (wasCovered) agaSetCovered(NO);
-		else agaHide(reason);
+		else agaLeave(reason);
 	});
 }
 

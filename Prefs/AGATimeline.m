@@ -331,7 +331,7 @@ static CGFloat AGAEdge(UIView *clip) {
 	// this runs after every tap and save, and building the clips is expensive
 	NSMutableArray *look = [NSMutableArray arrayWithObject:[NSValue valueWithNonretainedObject:_canvas.selected]];
 	for (NSDictionary *element in _canvas.elements) {
-		[look addObject:@[[NSValue valueWithNonretainedObject:element], element[@"type"] ?: @"", element[@"name"] ?: @"", element[@"text"] ?: @"", element[@"keys"] ?: @{}, element[@"start"] ?: @0, element[@"track"] ?: @""]];
+		[look addObject:@[[NSValue valueWithNonretainedObject:element], element[@"type"] ?: @"", element[@"name"] ?: @"", element[@"text"] ?: @"", element[@"keys"] ?: @{}, element[@"start"] ?: @0, element[@"track"] ?: @"", element[@"mark"] ?: @""]];
 	}
 	if ([look isEqual:_look]) {
 		[self update];
@@ -346,7 +346,8 @@ static CGFloat AGAEdge(UIView *clip) {
 		NSString *type = element[@"type"];
 		AGAClip *clip = [AGAClip new];
 		clip.element = element;
-		clip.backgroundColor = AGAColor(colors[type] ? [colors[type] unsignedIntValue] : 0x48484a);
+		NSString *mark = element[@"mark"];
+		clip.backgroundColor = AGAColor(mark ? 0x8a6a10 : colors[type] ? [colors[type] unsignedIntValue] : 0x48484a);
 		clip.layer.cornerRadius = 10;
 		clip.clipsToBounds = YES;
 		if (element == _canvas.selected) {
@@ -355,10 +356,11 @@ static CGFloat AGAEdge(UIView *clip) {
 		}
 		// hand drawings and vector paths are both "pen"
 		NSString *symbol = [type isEqual:@"pen"] && ![element[@"vector"] boolValue] ? @"hand-pen" : icons[type] ?: @"tab-object";
+		if (mark) symbol = @"marker";
 		UIImageView *icon = [[UIImageView alloc] initWithImage:AGADesignIcon(symbol, 16, UIColor.whiteColor, 2)];
 		icon.frame = CGRectMake(10, 10, 16, 16);
 		[clip addSubview:icon];
-		NSString *name = element[@"name"] ?: element[@"text"] ?: @{@"picture": @"Photo"}[type] ?: type.capitalizedString;
+		NSString *name = mark.capitalizedString ?: element[@"name"] ?: element[@"text"] ?: @{@"picture": @"Photo"}[type] ?: type.capitalizedString;
 		UILabel *label = AGAText(clip, CGRectMake(40, 8, 160, 20), name, 13, UIColor.whiteColor);
 		clip.icon = icon;
 		clip.label = label;

@@ -25,7 +25,7 @@ static inline BOOL AGALocksAspect(NSDictionary *element) {
 
 // a null holds a size and nothing else. the Script object is built on a null but keeps its script
 static inline BOOL AGAIsPlainNull(NSDictionary *element) {
-	return [element[@"type"] isEqual:@"null"] && !element[@"script"] && ![element[@"name"] isEqual:@"Script"];
+	return [element[@"type"] isEqual:@"null"] && !element[@"script"] && !element[@"mark"] && ![element[@"name"] isEqual:@"Script"];
 }
 
 @interface AGACanvas : UIView
@@ -107,6 +107,8 @@ static inline BOOL AGAIsPlainNull(NSDictionary *element) {
 @property (nonatomic, copy) void (^edited)(void);
 - (void)play;
 - (void)pause;
+// plays the section marked End once, then calls done. NO when there is none
+- (BOOL)playEnding:(void (^)(void))done;
 // any element has a clip range or keyframes
 - (BOOL)timed;
 - (BOOL)onAir:(NSDictionary *)element;
