@@ -678,6 +678,9 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	double finish = self.finish;
 	BOOL held = _onAOD && finish < self.length && fabs(_time - (finish - 0.001)) < 0.0005;
 	if (held || _time >= self.length - 0.05) self.time = 0;
+	// the AOD begins at the Start marker, not at whatever comes before it
+	double from = 0, to = 0;
+	if (_onAOD && [self section:@"start" after:0 from:&from to:&to] && _time < from) self.time = from;
 	_playing = YES;
 	_last = 0;
 	[self syncMedia];
