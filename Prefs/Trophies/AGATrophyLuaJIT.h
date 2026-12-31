@@ -13,7 +13,7 @@ static inline UIImage *AGATrophyLuaJIT(CGFloat side, UIColor *blue) {
 		CGContextTranslateCTM(ctx, 16, 8);
 		CGContextRotateCTM(ctx, 3 * M_PI / 4);
 
-		UIBezierPath *outer = AGAParsePath(@"M 0 -4.1 C 6 -5 9 -2.6 18 -3.6 C 15 -2.4 13 -1.8 11.5 -1.4 C 15 -1.2 18 -0.4 21.5 0.2 C 17 0.6 14 1 12 1.6 C 14 2.2 15 2.8 17 4 C 10 3 6 5 0 4.8 Z");
+		UIBezierPath *outer = AGAParsePath(@"M 0 -4.1 C 6 -5 9 -2.6 18 -3.6 C 15 -2.4 13 -1.8 11.5 -1.4 C 15 -1.2 18 -0.4 21.5 0.2 C 17 0.6 14 1 12 1.6 C 14 2.2 15 2.8 17 4 C 10 3 6 5 0 4.1 Z");
 		UIBezierPath *inner = AGAParsePath(@"M 0 -3.2 C 4 -3.2 7 -1.2 12 -1.6 C 10 -0.8 9 -0.5 8 -0.2 C 10 0 12 0.4 14 1 C 9 1.2 5 3.2 0 3.2 Z");
 		CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
 		NSArray *flames = @[
