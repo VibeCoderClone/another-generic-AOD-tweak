@@ -337,6 +337,8 @@ static UIImage *AGAGif(NSString *path) {
 	double _endingAt;
 	// stopMedia was called, the frame pump must stay off
 	BOOL _stopped;
+	// frameState of the last frame the running AOD asked to have laid out
+	NSArray *_shownState;
 }
 
 static BOOL AGAIsLabel(NSDictionary *element) {
@@ -631,10 +633,40 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	return MAX(end > 0 ? end : 10, last);
 }
 
+// everything the playhead changes in layoutSubviews. Equal states look and sound the same.
+// nil when a player is off its rate, which layout has to put right.
+// Anything new in layout that depends on the time belongs here too
+- (NSArray *)frameState {
+	// the clock and date change on the minute
+	NSMutableArray *state = [NSMutableArray arrayWithObject:@(floor(NSDate.timeIntervalSinceReferenceDate / 60))];
+	for (NSDictionary *element in _elements) {
+		[state addObject:@([self onAir:element])];
+		for (NSString *key in element[@"keys"]) [state addObject:[self keyed:key of:element] ?: NSNull.null];
+		AGAElementView *view = [_views objectForKey:element];
+		if ([view.media isKindOfClass:AGAVideoView.class]) {
+			float rate = view.hidden || self.hidden ? 0 : [self value:@"speed" of:element] / 100;
+			if (((AGAVideoView *)view.media).player.rate != rate) return nil;
+		}
+		NSArray *effects = AGAShownEffects(element);
+		if (!AGAHasTimedEffect(effects)) continue;
+		double since, left;
+		[self clip:element since:&since left:&left];
+		AGAMotion motion = AGAMotionFor(effects, since, left);
+		[state addObject:[NSData dataWithBytes:&motion length:sizeof(motion)]];
+		[state addObject:@(AGACrossfadeFor(effects, since, left))];
+	}
+	return state;
+}
+
 - (void)setTime:(double)time {
 	_time = MIN(MAX(0, time), self.length);
 	if (!_playing) [self syncMedia];
-	[self setNeedsDisplay];
+	// the running AOD only lays out a frame that differs from the last one, the editor every one
+	NSArray *state = _onAOD && _playing ? [self frameState] : nil;
+	if (!state || ![state isEqualToArray:_shownState]) {
+		_shownState = state;
+		[self setNeedsDisplay];
+	}
 	if (self.ticked) self.ticked(_time);
 }
 
@@ -683,6 +715,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	if (_onAOD && [self section:@"start" after:0 from:&from to:&to] && _time < from) self.time = from;
 	_playing = YES;
 	_last = 0;
+	_shownState = nil;
 	[self syncMedia];
 	_clock = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
 	_clock.preferredFramesPerSecond = 30;
@@ -999,6 +1032,14 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 - (void)setHandleScale:(CGFloat)handleScale {
 	_handleScale = handleScale;
 	[self setNeedsLayout];
+}
+
+// the overlay only draws editing marks, the AOD goes without it and its backing store
+- (void)setOnAOD:(BOOL)onAOD {
+	_onAOD = onAOD;
+	if (!onAOD) return;
+	[_overlay removeFromSuperview];
+	_overlay = nil;
 }
 
 - (BOOL)clipsElements {
