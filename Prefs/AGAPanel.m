@@ -61,6 +61,7 @@
 		_canvas.tool = @"move";
 	}
 	BOOL opening = self.hidden;
+	BOOL turning = !opening && ![_name isEqual:page];
 	if (![page isEqual:@"effect"]) _openEffect = -1;
 	if (![page isEqual:@"color"]) _colouring = NO;
 	if (![page isEqual:@"marker"]) _marking = NO;
@@ -77,12 +78,31 @@
 	((void (*)(id, SEL))[self methodForSelector:builder])(self, builder);
 	[self setNeedsLayout];
 	[self.superview setNeedsLayout];
-	// only when it was closed, changing pages stays instant
+	// lay the new page out now, so nothing inside it is still unplaced when things start moving
+	if (self.bounds.size.width > 0) [UIView performWithoutAnimation:^{ [self layoutIfNeeded]; }];
+	if (turning) [self slideInPage];
+	// the whole panel only slides up when it was closed
 	if (!opening) return;
 	// further than the panel is tall, it may not have been laid out yet
 	self.transform = CGAffineTransformMakeTranslation(0, 600);
 	[UIView animateWithDuration:0.35 delay:0 options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionAllowUserInteraction
 		animations:^{ self.transform = CGAffineTransformIdentity; } completion:nil];
+}
+
+// the new page's contents travel and fade in while the panel glides to its height.
+// Layer animations, because the page's transform is taken by its scale
+- (void)slideInPage {
+	CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"position.y"];
+	move.additive = YES;
+	move.fromValue = @48;
+	move.toValue = @0;
+	CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+	fade.fromValue = @0;
+	CAAnimationGroup *both = [CAAnimationGroup animation];
+	both.animations = @[move, fade];
+	both.duration = 0.3;
+	both.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+	[_page.layer addAnimation:both forKey:@"aga.in"];
 }
 
 - (void)dismiss {

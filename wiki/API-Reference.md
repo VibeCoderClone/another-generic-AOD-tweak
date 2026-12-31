@@ -41,7 +41,7 @@ The number of times this element's script has run since the AOD appeared, counti
 
 ## aga.api
 
-The API version, currently `4`.
+The API version, currently `5`.
 
 ## self
 
@@ -98,6 +98,35 @@ aga.show(response.code .. " " .. (response.headers.server or "?"))
 - At most 4 requests in a run, 10 seconds each, 256 KB per response. Waiting doesn't count against the run time.
 - Looping scripts wait longer after a slow request. A short loop with a request still costs battery.
 - Other scripts wait while a request is running.
+
+## aga.device
+
+Reads and changes the device. A script that mentions `device` asks for this permission before it runs.
+
+```lua
+local battery = aga.device:get("battery")
+if battery and battery < 20 and not aga.device:get("charging") then
+  aga.device:set("low_power", true)
+  aga.device:set("brightness", 10)
+end
+```
+
+| Name | Value | Can be set |
+| --- | --- | --- |
+| `brightness` | 0 to 100 | Yes |
+| `low_power` | `true`/`false` | Yes |
+| `torch` | `true`/`false` | Yes |
+| `battery` | 0 to 100 | No |
+| `charging` | `true`/`false`, also `true` when full | No |
+| `thermal` | `"nominal"`, `"fair"`, `"serious"`, `"critical"` | No |
+| `uptime` | Seconds | No |
+| `free_storage` | MB | No |
+
+- `get` returns `nil` if the value isn't available. `set` returns `false` if it couldn't be done.
+- Changes happen at once, even if the script fails later.
+- Brightness set on the AOD lasts until the AOD closes. Set in the editor, it stays.
+- The torch stays as you leave it.
+- At most 32 device calls in a run.
 
 ## Standard Lua
 

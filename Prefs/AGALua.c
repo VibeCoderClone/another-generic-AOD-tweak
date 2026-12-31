@@ -23,6 +23,7 @@
 #define AGA_HEADERS 32
 #define AGA_HOSTS 32
 #define AGA_HOST 256
+#define AGA_DEVICE_CALLS 32
 
 #define AGA_GRAPH "aga.graph"
 #define AGA_ELEMENT "aga.element"
@@ -58,7 +59,7 @@ typedef struct {
 	double deadline;
 	char output[AGA_OUTPUT + 1];
 	char shown[AGA_SHOWN + 1];
-	int showing, requests;
+	int showing, requests, deviceCalls;
 	AGALuaChange *changes;
 	size_t changeCount;
 	// kept here, so a failing script can't leak it
@@ -657,6 +658,56 @@ static int agaHttpsSend(lua_State *L) {
 	return 1;
 }
 
+#pragma mark - Device
+
+// the first AGA_SETTABLE can be changed too
+#define AGA_SETTABLE 3
+static const char *const agaStats[] = {"brightness", "low_power", "torch", "battery", "charging", "thermal", "uptime", "free_storage", NULL};
+
+static void agaDeviceCall(lua_State *L) {
+	AGARun *run = agaRunOf(L);
+	if (!run->input->deviceGet || !run->input->deviceSet) luaL_error(L, "not allowed to use the device");
+	if (++run->deviceCalls > AGA_DEVICE_CALLS) luaL_error(L, "too many device calls in one run");
+}
+
+// aga.device:get(name) -> value, or nil when this device can't tell
+static int agaDeviceGet(lua_State *L) {
+	const char *name = agaStats[luaL_checkoption(L, 2, NULL, agaStats)];
+	agaDeviceCall(L);
+	AGARun *run = agaRunOf(L);
+	AGALuaValue value = {0};
+	double before = agaNow();
+	int ok = run->input->deviceGet(name, &value);
+	// waiting for the main thread doesn't count against the script
+	run->deadline += agaNow() - before;
+	if (!ok) lua_pushnil(L);
+	else if (value.kind == 'b') lua_pushboolean(L, value.number != 0);
+	else if (value.kind == 's') lua_pushstring(L, value.text);
+	else lua_pushnumber(L, value.number);
+	return 1;
+}
+
+// aga.device:set(name, value) -> true if it was accepted
+static int agaDeviceSet(lua_State *L) {
+	int stat = luaL_checkoption(L, 2, NULL, agaStats);
+	luaL_argcheck(L, stat < AGA_SETTABLE, 2, "this can only be read");
+	double value;
+	if (stat == 0) {
+		value = agaFinite(L, 3);
+		value = value < 0 ? 0 : value > 100 ? 100 : value;
+	} else {
+		luaL_checktype(L, 3, LUA_TBOOLEAN);
+		value = lua_toboolean(L, 3);
+	}
+	agaDeviceCall(L);
+	AGARun *run = agaRunOf(L);
+	double before = agaNow();
+	int ok = run->input->deviceSet(agaStats[stat], value);
+	run->deadline += agaNow() - before;
+	lua_pushboolean(L, ok);
+	return 1;
+}
+
 #pragma mark - Storage
 
 // records of: kind, key length, key, value length, value
@@ -823,8 +874,14 @@ static int agaSandbox(lua_State *L) {
 		lua_pushcfunction(L, functions[i].func);
 		lua_setfield(L, -2, functions[i].name);
 	}
-	lua_pushinteger(L, 4);
+	lua_pushinteger(L, 5);
 	lua_setfield(L, -2, "api");
+	lua_newtable(L);
+	lua_pushcfunction(L, agaDeviceGet);
+	lua_setfield(L, -2, "get");
+	lua_pushcfunction(L, agaDeviceSet);
+	lua_setfield(L, -2, "set");
+	lua_setfield(L, -2, "device");
 	lua_pushstring(L, agaRunOf(L)->input->trigger);
 	lua_setfield(L, -2, "trigger");
 	lua_newtable(L);
@@ -899,14 +956,30 @@ void AGALuaFree(AGALuaResult *result) {
 	memset(result, 0, sizeof(*result));
 }
 
+// the self test never touches the real device
+static int agaFakeGet(const char *name, AGALuaValue *value) {
+	(void)name;
+	value->kind = 'n';
+	value->number = 50;
+	return 1;
+}
+
+static int agaFakeSet(const char *name, double value) {
+	(void)name;
+	return value == 100;
+}
+
 char *AGALuaSelfTest(void) {
 	// expect is the exact output, or with fails set a part of the error
 	static const struct { const char *name, *script, *expect; int fails; } checks[] = {
 		{"basics", "local t = {3, 1, 2} table.sort(t) print(table.concat(t, ','), math.floor(7 / 2), ('aga'):upper())", "1,2,3\t3\tAGA\n", 0},
-		{"aga API", "aga.log(aga.api, self.count, self.name)", "4\t1\tClock\n", 0},
+		{"aga API", "aga.log(aga.api, self.count, self.name)", "5\t1\tClock\n", 0},
 		{"element API", "element.property.set(element.X_POS, graph.new(0.1, 0, 0.3, 0), 0, 100) self.color:set(Color.new(255, 0, 0)) print('ok')", "ok\n", 0},
 		{"finding elements", "print(aga:FindFirstChild('Clock') == self, #aga:GetChildrenAs('time'), #aga:GetAscendant())", "true\t1\t1\n", 0},
 		{"storage", "self.presistStorage.a = 1 print(self.presistStorage.a)", "1\n", 0},
+		{"device", "print(aga.device:get('battery'), aga.device:set('brightness', 500))", "50\ttrue\n", 0},
+		{"read only stat", "aga.device:set('battery', 1)", "only be read", 1},
+		{"unknown stat", "aga.device:get('imei')", "invalid option", 1},
 		{"unlisted host is refused", "aga.https:send('example.com')", "not allowed", 1},
 		{"bad graph is refused", "graph.new(2, 0, 0.3, 0)", "between 0 and 1", 1},
 		{"unknown property is refused", "element.property.set(element.MASK, nil, 1)", "unknown property", 1},
@@ -917,7 +990,7 @@ char *AGALuaSelfTest(void) {
 		{"time limit", "while true do pcall(function() while true do end end) end", "too long", 1},
 	};
 	static const AGALuaElement clock = {"Clock", "time", -1, AGA_ALL_PROPERTIES};
-	static const AGALuaInput input = {.elements = &clock, .count = 1, .trigger = "run", .runs = 1};
+	static const AGALuaInput input = {.elements = &clock, .count = 1, .trigger = "run", .runs = 1, .deviceGet = agaFakeGet, .deviceSet = agaFakeSet};
 	size_t count = sizeof(checks) / sizeof(*checks), used = 0, passed = 0, size = 2048;
 	char *report = calloc(1, size);
 	if (!report) return NULL;

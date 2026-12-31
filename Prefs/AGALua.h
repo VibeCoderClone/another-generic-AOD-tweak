@@ -78,6 +78,17 @@ typedef struct {
 // blocks until the response is there
 typedef void (*AGALuaSend)(const AGALuaRequest *request, AGALuaResponse *response);
 
+// one device stat: kind is 'n' number, 'b' true/false or 's' text
+typedef struct {
+	char kind;
+	double number;
+	char text[32];
+} AGALuaValue;
+
+// both return 0 when the device can't do it
+typedef int (*AGALuaDeviceGet)(const char *name, AGALuaValue *value);
+typedef int (*AGALuaDeviceSet)(const char *name, double value);
+
 typedef struct {
 	const AGALuaElement *elements;
 	size_t count, self;
@@ -92,6 +103,9 @@ typedef struct {
 	// the hosts aga.https may contact, one per line. NULL for none
 	const char *hosts;
 	AGALuaSend send;
+	// aga.device, NULL when the script is not allowed to use it
+	AGALuaDeviceGet deviceGet;
+	AGALuaDeviceSet deviceSet;
 } AGALuaInput;
 
 typedef struct {

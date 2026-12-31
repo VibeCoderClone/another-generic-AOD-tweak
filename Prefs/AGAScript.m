@@ -1,5 +1,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <Security/Security.h>
+#import <AVFoundation/AVFoundation.h>
+#import <UIKit/UIKit.h>
 #import "AGAScript.h"
 #import "AGALua.h"
 #import "AGAShared.h"
@@ -45,14 +47,19 @@ static NSString *agaHosts(NSDictionary *item) {
 	return hosts ?: @"";
 }
 
+static BOOL agaUsesDevice(NSDictionary *item) {
+	return [agaScriptOf(item) containsString:@"device"];
+}
+
 AGAPermission AGAScriptNeeds(NSDictionary *item, BOOL automatic) {
-	return AGAPermissionRun | (automatic ? AGAPermissionAuto : 0) | (agaHosts(item).length ? AGAPermissionNetwork : 0);
+	return AGAPermissionRun | (automatic ? AGAPermissionAuto : 0) | (agaHosts(item).length ? AGAPermissionNetwork : 0) | (agaUsesDevice(item) ? AGAPermissionDevice : 0);
 }
 
 NSString *AGAScriptNotice(NSDictionary *item) {
 	NSString *hosts = agaHosts(item);
-	if (!hosts.length) return @"No web addresses were found in it, so it can't use the network.";
-	return [NSString stringWithFormat:@"It can contact these addresses, and send them anything it can read (element names, its saved storage):\n\n%@", hosts];
+	NSString *device = agaUsesDevice(item) ? @"It can read device status (battery, storage and so on) and change brightness, Low Power Mode and the torch.\n\n" : @"";
+	if (!hosts.length) return [device stringByAppendingString:@"No web addresses were found in it, so it can't use the network."];
+	return [device stringByAppendingFormat:@"It can contact these addresses, and send them anything it can read (element names, its saved storage, and device status if listed above):\n\n%@", hosts];
 }
 
 #pragma mark - Network
@@ -149,6 +156,94 @@ static void agaSend(const AGALuaRequest *request, AGALuaResponse *response) {
 	}
 }
 
+#pragma mark - Device
+
+static void agaOnMain(dispatch_block_t block) {
+	if (NSThread.isMainThread) block();
+	else dispatch_sync(dispatch_get_main_queue(), block);
+}
+
+static BOOL agaSetLowPower(BOOL on) {
+	id modern = [NSClassFromString(@"_PMLowPowerMode") performSelector:@selector(sharedInstance)];
+	SEL set = NSSelectorFromString(@"setPowerMode:fromSource:");
+	if ([modern respondsToSelector:set]) {
+		((void (*)(id, SEL, long long, NSString *))[modern methodForSelector:set])(modern, set, on, @"SpringBoard");
+		return YES;
+	}
+	Class saver = NSClassFromString(@"_CDBatterySaver");
+	SEL shared = NSSelectorFromString(@"batterySaver");
+	id old = [saver respondsToSelector:shared] ? ((id (*)(id, SEL))[saver methodForSelector:shared])(saver, shared) : nil;
+	set = NSSelectorFromString(@"setPowerMode:error:");
+	return [old respondsToSelector:set] && ((BOOL (*)(id, SEL, long long, NSError **))[old methodForSelector:set])(old, set, on, NULL);
+}
+
+static int agaDeviceGet(const char *name, AGALuaValue *value) {
+	__block int ok = 1;
+	agaOnMain(^{
+		@autoreleasepool {
+			NSString *stat = @(name);
+			UIDevice *device = UIDevice.currentDevice;
+			device.batteryMonitoringEnabled = YES;
+			value->kind = 'n';
+			if ([stat isEqual:@"brightness"]) value->number = round(AGAGetBrightness() * 100);
+			else if ([stat isEqual:@"low_power"]) {
+				value->kind = 'b';
+				value->number = NSProcessInfo.processInfo.lowPowerModeEnabled;
+			} else if ([stat isEqual:@"torch"]) {
+				AVCaptureDevice *camera = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+				value->kind = 'b';
+				value->number = camera.torchActive;
+				ok = camera.hasTorch;
+			} else if ([stat isEqual:@"battery"]) {
+				ok = device.batteryLevel >= 0;
+				value->number = round(device.batteryLevel * 100);
+			} else if ([stat isEqual:@"charging"]) {
+				value->kind = 'b';
+				ok = device.batteryState != UIDeviceBatteryStateUnknown;
+				value->number = device.batteryState == UIDeviceBatteryStateCharging || device.batteryState == UIDeviceBatteryStateFull;
+			} else if ([stat isEqual:@"thermal"]) {
+				static const char *const states[] = {"nominal", "fair", "serious", "critical"};
+				NSInteger state = NSProcessInfo.processInfo.thermalState;
+				value->kind = 's';
+				ok = state >= 0 && state < 4;
+				if (ok) strlcpy(value->text, states[state], sizeof(value->text));
+			} else if ([stat isEqual:@"uptime"]) {
+				value->number = floor(NSProcessInfo.processInfo.systemUptime);
+			} else if ([stat isEqual:@"free_storage"]) {
+				NSNumber *space = [NSFileManager.defaultManager attributesOfFileSystemForPath:NSHomeDirectory() error:NULL][NSFileSystemFreeSize];
+				ok = space != nil;
+				value->number = floor(space.doubleValue / 1048576);
+			} else ok = 0;
+		}
+	});
+	return ok;
+}
+
+static int agaDeviceSet(const char *name, double number) {
+	__block int ok = 0;
+	agaOnMain(^{
+		@autoreleasepool {
+			NSString *stat = @(name);
+			AGALog(@"script sets %@ = %g", stat, number);
+			if ([stat isEqual:@"brightness"]) {
+				AGAPutBrightness(number / 100);
+				ok = 1;
+			} else if ([stat isEqual:@"low_power"]) {
+				ok = agaSetLowPower(number != 0);
+			} else if ([stat isEqual:@"torch"]) {
+				AVCaptureDevice *camera = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+				AVCaptureTorchMode mode = number != 0 ? AVCaptureTorchModeOn : AVCaptureTorchModeOff;
+				if (camera.hasTorch && [camera isTorchModeSupported:mode] && [camera lockForConfiguration:NULL]) {
+					camera.torchMode = mode;
+					[camera unlockForConfiguration];
+					ok = 1;
+				}
+			}
+		}
+	});
+	return ok;
+}
+
 // scripts can print any bytes, not only UTF-8
 static NSString *agaString(const char *text) {
 	return @(text) ?: [NSString stringWithCString:text encoding:NSISOLatin1StringEncoding];
@@ -243,6 +338,10 @@ NSString *AGAScriptRunEvent(NSDictionary *item, NSString *trigger, NSUInteger co
 	AGALuaInput input = {.elements = elements, .count = described.count, .self = [item[@"self"] unsignedIntegerValue],
 		.groups = groups, .groupCount = names.count, .trigger = trigger.UTF8String, .runs = (unsigned)count,
 		.storage = saved.bytes, .storageLength = saved.length, .hosts = hosts.UTF8String, .send = agaSend};
+	if (granted & AGAPermissionDevice) {
+		input.deviceGet = agaDeviceGet;
+		input.deviceSet = agaDeviceSet;
+	}
 	AGALuaResult result;
 	AGALuaExecute(source.bytes, source.length, &input, &result);
 	free(elements);

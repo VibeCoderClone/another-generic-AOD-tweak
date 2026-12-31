@@ -1,5 +1,9 @@
 #import <Foundation/Foundation.h>
 
+// implemented by whoever runs scripts (Tweak.x and AGAShared.m), main thread only. 0 to 1
+float AGAGetBrightness(void);
+void AGAPutBrightness(float level);
+
 // Theme scripts, run from the editor's script page and by triggers on the AOD
 // Every element has its own script and triggers. They run as an item {name, data}:
 // the theme's name, and data[@"script"] from the element
@@ -11,6 +15,8 @@ typedef NS_OPTIONS(NSUInteger, AGAPermission) {
 	AGAPermissionAuto = 1 << 1,
 	// aga.https, only to the hosts written in the script
 	AGAPermissionNetwork = 1 << 2,
+	// aga.device
+	AGAPermissionDevice = 1 << 3,
 	// add one bit for each API a script can be given
 };
 

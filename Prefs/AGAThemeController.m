@@ -30,6 +30,7 @@ static const CGFloat AGAPanelWide = 500;
 	UIImageView *_wallpaper;
 	// what was last laid out, to tell a change of height from any other layout
 	CGFloat _laidPanel, _laidStage;
+	BOOL _keepingAwake, _idleWasDisabled;
 	CGSize _laidSize;
 	UIButton *_back, *_applyButton, *_add, *_shrink;
 	CGFloat _zoom, _keyboard;
@@ -638,14 +639,26 @@ static NSData *AGAShrink(UIImage *image) {
 	[self.presentingViewController dismissViewControllerAnimated:YES completion:nil];
 }
 
+// no Auto-Lock while editing. The old setting comes back on leaving
+- (void)keepAwake:(BOOL)awake {
+	if (awake == _keepingAwake) return;
+	UIApplication *app = UIApplication.sharedApplication;
+	if (awake) _idleWasDisabled = app.idleTimerDisabled;
+	app.idleTimerDisabled = awake ? YES : _idleWasDisabled;
+	_keepingAwake = awake;
+}
+
 - (void)viewDidAppear:(BOOL)animated {
 	[super viewDidAppear:animated];
 	_canvas.sound = YES;
+	[self keepAwake:YES];
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
 	[super viewDidDisappear:animated];
 	_canvas.sound = NO;
+	// covered by one of the editor's own pages still counts as editing
+	if (!self.presentedViewController) [self keepAwake:NO];
 }
 
 @end

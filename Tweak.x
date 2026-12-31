@@ -664,6 +664,19 @@ static void agaEnforceBrightness(void) {
 	agaSetBrightness(agaTarget);
 }
 
+// for aga.device. While the AOD is up the script's level becomes the one that is kept
+float AGAGetBrightness(void) {
+	return agaGetBrightness();
+}
+
+void AGAPutBrightness(float level) {
+	if (agaWindow) {
+		agaTarget = level;
+		if (agaCovered || agaScreenBlanked()) return;
+	}
+	agaSetBrightness(level);
+}
+
 static UIViewController *agaCoverSheet(void) {
 	return [[%c(SBCoverSheetPresentationManager) sharedInstance] coverSheetViewController];
 }

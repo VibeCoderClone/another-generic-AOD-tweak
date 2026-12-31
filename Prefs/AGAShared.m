@@ -1,4 +1,5 @@
 #import "AGAShared.h"
+#import "AGAScript.h"
 #import "AGALog.h"
 #import "AGALucide.h"
 #import <Foundation/NSUserDefaults+Private.h>
@@ -8,6 +9,14 @@ static CFStringRef const kChanged = CFSTR("org.maberu-studio.another-generic-aod
 
 id AGAGet(NSString *key, id fallback) {
 	return [[NSUserDefaults standardUserDefaults] objectForKey:key inDomain:kDomain] ?: fallback;
+}
+
+float AGAGetBrightness(void) {
+	return UIScreen.mainScreen.brightness;
+}
+
+void AGAPutBrightness(float level) {
+	UIScreen.mainScreen.brightness = level;
 }
 
 void AGASet(NSString *key, id value) {
