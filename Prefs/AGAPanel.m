@@ -5,6 +5,7 @@
 #import "AGAGraphPage.h"
 #import "AGAEffects.h"
 #import "AGAEffectsPage.h"
+#import "AGAPresetsPage.h"
 #import "AGADesignIcons.h"
 #import "AGALog.h"
 
@@ -65,7 +66,7 @@
 	NSDictionary *builders = @{@"add": @"buildAdd", @"select": @"buildSelect", @"text": @"buildText", @"edges": @"buildEdges",
 		@"background": @"buildBackground", @"overflow": @"buildOverflow", @"effect": @"buildEffect", @"pen": @"buildPen", @"hand": @"buildHand",
 		@"script": @"buildScript", @"speed": @"buildSpeed", @"volume": @"buildVolume", @"color": @"buildColor", @"blend": @"buildBlend",
-		@"move": @"buildMove", @"presets": @"buildPresets", @"graph": @"buildGraph"};
+		@"move": @"buildMove", @"graph": @"buildGraph"};
 	SEL builder = NSSelectorFromString(builders[page] ?: @"buildSelect");
 	((void (*)(id, SEL))[self methodForSelector:builder])(self, builder);
 	[self setNeedsLayout];
@@ -330,7 +331,7 @@
 	[self tile:CGRectMake(199, 60, 175, 64) title:@"Blending & Opacity" icon:@"blend" tap:^{ [weakSelf show:@"blend"]; }];
 	[self tile:CGRectMake(16, 130, 175, 64) title:@"Move & Transform" icon:@"move" tap:^{ [weakSelf show:@"move"]; }];
 	[self tile:CGRectMake(199, 130, 175, 64) title:@"Special Select" icon:@"special" tap:^{ [weakSelf showSpecial]; }];
-	[self tile:CGRectMake(16, 200, 175, 64) title:@"Presets" icon:@"presets" tap:^{ [weakSelf show:@"presets"]; }];
+	[self tile:CGRectMake(16, 200, 175, 64) title:@"Presets" icon:@"presets" tap:^{ [weakSelf showPresets]; }];
 	[self tile:CGRectMake(199, 200, 175, 64) title:@"Effects" icon:@"effects" tap:^{ [weakSelf show:@"effect"]; }];
 }
 
@@ -999,32 +1000,12 @@
 
 #pragma mark - Presets
 
-// ready-made keyframes, starting at the playhead
-- (void)preset:(NSUInteger)preset {
+- (void)showPresets {
 	NSMutableDictionary *element = _canvas.selected;
 	if (!element) return;
-	NSString *key = @[@"alpha", @"alpha", @"y", @"scale", @"rot"][preset];
-	double now = _canvas.time, value = [self number:key];
-	double from = preset == 0 ? 0 : preset == 1 ? value : preset == 2 ? value + 80 : preset == 3 ? 20 : value;
-	double to = preset == 1 ? 0 : preset == 4 ? value + 360 : value;
-	NSMutableDictionary *keys = [NSMutableDictionary dictionaryWithDictionary:element[@"keys"] ?: @{}];
-	keys[key] = @[@[@(now), @(from)], @[@(now + 1), @(to)]];
-	element[@"keys"] = [keys copy];
-	[_canvas save];
-	[_canvas play];
-}
-
-- (void)buildPresets {
-	__weak __typeof__(self) weakSelf = self;
-	[self round:CGRectMake(16, 16, 44, 44) icon:@"presets" on:NO tap:^{}];
-	[self back:@"select"];
-	NSArray *titles = @[@"Fade in", @"Fade out", @"Slide up", @"Pop", @"Spin", @"Clear animation"];
-	for (NSUInteger i = 0; i < titles.count; i++) {
-		[self tile:CGRectMake(16 + (i % 2) * 185, 72 + (i / 2) * 100, 173, 88) title:titles[i] icon:nil tap:^{
-			if (i < 5) [weakSelf preset:i];
-			else [weakSelf put:@"keys" object:nil];
-		}];
-	}
+	__weak AGACanvas *canvas = _canvas;
+	AGAPresetsPage *page = [[AGAPresetsPage alloc] initWithCanvas:_canvas element:element applied:^{ [canvas play]; }];
+	[_host presentViewController:page animated:YES completion:nil];
 }
 
 @end
