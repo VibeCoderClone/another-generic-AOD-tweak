@@ -106,7 +106,7 @@ static UIImage *AGAThanksIcon(NSString *file, CGFloat side) {
 	UIColor *color = AGAColor([self.entry[3] unsignedIntValue]);
 	UIImage *cup;
 	if ([self.entry[0] isEqualToString:@"Lucide"]) {
-		cup = AGATrophyLucide(200, color);
+		cup = AGATrophyLucide(220, color);
 	} else {
 		cup = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(200, 200)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
 			CGContextScaleCTM(context.CGContext, 200.0 / 24, 200.0 / 24);
