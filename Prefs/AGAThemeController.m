@@ -28,6 +28,9 @@ static const CGFloat AGAPanelWide = 500;
 	AGAPanel *_panel;
 	UIView *_stage;
 	UIImageView *_wallpaper;
+	// what was last laid out, to tell a change of height from any other layout
+	CGFloat _laidPanel, _laidStage;
+	CGSize _laidSize;
 	UIButton *_back, *_applyButton, *_add, *_shrink;
 	CGFloat _zoom, _keyboard;
 	CGPoint _pan;
@@ -364,8 +367,7 @@ static const CGFloat AGAPanelWide = 500;
 	[self applyZoom];
 }
 
-- (void)viewDidLayoutSubviews {
-	[super viewDidLayoutSubviews];
+- (void)arrange {
 	CGSize size = self.view.bounds.size;
 	UIEdgeInsets safe = self.view.safeAreaInsets;
 	_back.frame = CGRectMake(12, safe.top, 44, 44);
@@ -381,21 +383,43 @@ static const CGFloat AGAPanelWide = 500;
 	// taller pages still leave the transport row, for the keyframe button
 	CGFloat page = _panel.pageHeight, track = page < 380 ? 118 : [_panel keyframeKeys].count ? 56 : 0;
 	if (!_full && !_panel.hidden) height = MIN(height, MAX(180, size.height - top - safe.bottom - panelWidth / 390 * page - track));
-	_stage.frame = CGRectMake(0, top, size.width, height);
-	_timeline.frame = CGRectMake(0, top + height, size.width, MAX(0, size.height - top - height));
-	_timeline.hidden = _add.hidden = _full;
-	_shrink.hidden = !_full;
-	_shrink.frame = CGRectMake(size.width / 2 - 80, size.height - safe.bottom - 48, 160, 44);
-	_add.frame = CGRectMake(20, size.height - MAX(safe.bottom, 20) - 56, 56, 56);
 	CGFloat width = panelWidth, tall = width / 390 * page;
 	// the background still reaches the bottom edge, only the controls move above the home indicator
 	CGFloat inset = _keyboard > 0 ? 0 : safe.bottom;
+	CGFloat panel = _panel.hidden ? 0 : tall + inset;
+	// only a new height glides, not the first layout or a rotation
+	BOOL glide = CGSizeEqualToSize(size, _laidSize) && (panel != _laidPanel || height != _laidStage);
+	// a panel that is just opening already slides in, it takes its size at once
+	BOOL opening = _laidPanel == 0;
+	_laidSize = size;
+	_laidPanel = panel;
+	_laidStage = height;
 	// bounds and center, because a frame can't be set while the opening animation transforms the panel
-	_panel.bounds = CGRectMake(0, 0, width, tall + inset);
-	_panel.center = CGPointMake(size.width / 2, size.height - _keyboard - (tall + inset) / 2);
-	[self applyZoom];
-	_timeline.covered = _panel.hidden ? 0 : tall + inset;
-	[_timeline reveal];
+	void (^sizePanel)(void) = ^{
+		self->_panel.bounds = CGRectMake(0, 0, width, tall + inset);
+		self->_panel.center = CGPointMake(size.width / 2, size.height - self->_keyboard - (tall + inset) / 2);
+		[self->_panel layoutIfNeeded];
+	};
+	if (opening) [UIView performWithoutAnimation:sizePanel];
+	void (^place)(void) = ^{
+		if (!opening) sizePanel();
+		self->_stage.frame = CGRectMake(0, top, size.width, height);
+		self->_timeline.frame = CGRectMake(0, top + height, size.width, MAX(0, size.height - top - height));
+		self->_timeline.hidden = self->_add.hidden = self->_full;
+		self->_shrink.hidden = !self->_full;
+		self->_shrink.frame = CGRectMake(size.width / 2 - 80, size.height - safe.bottom - 48, 160, 44);
+		self->_add.frame = CGRectMake(20, size.height - MAX(safe.bottom, 20) - 56, 56, 56);
+		[self applyZoom];
+		self->_timeline.covered = self->_panel.hidden ? 0 : tall + inset;
+		[self->_timeline reveal];
+	};
+	if (glide) [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:place completion:nil];
+	else place();
+}
+
+- (void)viewDidLayoutSubviews {
+	[super viewDidLayoutSubviews];
+	[self arrange];
 }
 
 #pragma mark - Importing

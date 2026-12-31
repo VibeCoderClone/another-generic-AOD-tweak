@@ -9,23 +9,13 @@
 #define AGA_RAIL 0x48484a
 #define AGA_EMPTY 0x8e8e93
 
-static NSString *const kPresets = @"animationPresets";
+static NSString *const kPresets = @"savedAnimationPresets";
 
 #pragma mark - Presets
 
-static NSDictionary *AGAMakePreset(NSString *name, NSString *key, NSString *mode, double from, double to) {
-	return @{@"name": name, @"duration": @1, @"tracks": @{key: @{@"mode": mode, @"frames": @[@[@0, @(from)], @[@1, @(to)]]}}};
-}
-
-// the starting list, only until the person changes it. An emptied list stays empty
+// nothing is built in
 static NSArray<NSDictionary *> *AGAPresets(void) {
-	return AGAGet(kPresets, @[
-		AGAMakePreset(@"Fade in", @"alpha", @"*", 0, 1),
-		AGAMakePreset(@"Fade out", @"alpha", @"*", 1, 0),
-		AGAMakePreset(@"Slide up", @"y", @"+", 80, 0),
-		AGAMakePreset(@"Pop", @"scale", @"*", 0.2, 1),
-		AGAMakePreset(@"Spin", @"rot", @"+", 0, 360),
-	]);
+	return AGAGet(kPresets, @[]);
 }
 
 static BOOL AGAIsPositionKey(NSString *key) {
@@ -36,54 +26,26 @@ static double AGABase(AGACanvas *canvas, NSDictionary *element, NSString *key) {
 	return AGAIsPositionKey(key) ? [[canvas read:key of:element] doubleValue] : [canvas value:key of:element];
 }
 
-// the element's keyframes as a preset, nil when nothing moves
-static NSDictionary *AGACapture(NSDictionary *element, NSString *name) {
-	double first = INFINITY, last = -INFINITY;
-	NSDictionary *keys = element[@"keys"];
-	for (NSArray<NSArray *> *track in keys.allValues) {
-		if (track.count < 2) continue;
-		first = MIN(first, [track.firstObject[0] doubleValue]);
-		last = MAX(last, [track.lastObject[0] doubleValue]);
-	}
-	if (!(last > first)) return nil;
-	// where the element rests: at the end, unless it fades away
-	NSArray<NSArray *> *alpha = keys[@"alpha"];
-	BOOL leaving = alpha.count > 1 && [alpha.lastObject[1] doubleValue] < [alpha.firstObject[1] doubleValue];
-	NSSet *added = [NSSet setWithArray:@[@"x", @"y", @"z", @"rot", @"skewX", @"bgX", @"bgY", @"panX", @"panY"]];
-	// colours and fonts can't be scaled from another element's
-	NSSet *scaled = [NSSet setWithArray:@[@"w", @"h", @"scale", @"alpha", @"zoom", @"volume", @"speed", @"padding", @"radius", @"bgRadius", @"line"]];
-	NSMutableDictionary *tracks = [NSMutableDictionary dictionary];
-	for (NSString *key in keys) {
-		NSArray<NSArray *> *track = keys[key];
-		if (track.count < 2) continue;
-		double rest = [(leaving ? track.firstObject : track.lastObject)[1] doubleValue];
-		NSString *mode = [added containsObject:key] ? @"+" : [scaled containsObject:key] && rest != 0 ? @"*" : @"=";
-		NSMutableArray *frames = [NSMutableArray array];
-		for (NSArray *frame in track) {
-			double at = ([frame[0] doubleValue] - first) / (last - first);
+// puts the preset's keyframes on the element, from the canvas' playhead on.
+// Only the properties the preset holds are replaced
+static void AGAPutPreset(AGACanvas *canvas, NSMutableDictionary *element, NSDictionary *tracks, double seconds) {
+	NSMutableDictionary *keys = [NSMutableDictionary dictionaryWithDictionary:element[@"keys"] ?: @{}];
+	double now = canvas.time;
+	for (NSString *key in tracks) {
+		NSString *mode = tracks[key][@"mode"];
+		double base = AGABase(canvas, element, key);
+		NSMutableArray *track = [NSMutableArray array];
+		for (NSArray *frame in tracks[key][@"frames"]) {
 			id value = frame[1];
-			if ([mode isEqual:@"+"]) value = @([value doubleValue] - rest);
-			else if ([mode isEqual:@"*"]) value = @([value doubleValue] / rest);
-			[frames addObject:frame.count > 2 ? @[@(at), value, frame[2]] : @[@(at), value]];
+			if ([mode isEqual:@"+"]) value = @(base + [value doubleValue]);
+			else if ([mode isEqual:@"*"]) value = @(base * [value doubleValue]);
+			if ([key isEqual:@"alpha"] || [key isEqual:@"volume"]) value = @(MIN(100, [value doubleValue]));
+			NSNumber *at = @(now + [frame[0] doubleValue] * seconds);
+			[track addObject:frame.count > 2 ? @[at, value, frame[2]] : @[at, value]];
 		}
-		tracks[key] = @{@"mode": mode, @"frames": frames};
+		keys[key] = [track copy];
 	}
-	return @{@"name": name, @"duration": @(round((last - first) * 10) / 10), @"tracks": tracks};
-}
-
-// a track's value at progress u, eased like playback
-static double AGASample(NSArray<NSArray *> *frames, double u) {
-	if (u <= [frames.firstObject[0] doubleValue]) return [frames.firstObject[1] doubleValue];
-	for (NSUInteger i = 1; i < frames.count; i++) {
-		double from = [frames[i - 1][0] doubleValue], to = [frames[i][0] doubleValue];
-		if (u > to) continue;
-		double progress = (u - from) / MAX(to - from, 0.001);
-		NSDictionary *graph = frames[i - 1].count > 2 ? frames[i - 1][2] : nil;
-		if (graph && u < to) progress = AGAGraphProgress(graph[@"d"], progress);
-		double a = [frames[i - 1][1] doubleValue], b = [frames[i][1] doubleValue];
-		return a + (b - a) * progress;
-	}
-	return [frames.lastObject[1] doubleValue];
+	element[@"keys"] = [keys copy];
 }
 
 #pragma mark - Empty state
@@ -122,7 +84,9 @@ static UIImage *AGABrokenImage(void) {
 	NSMutableArray<NSDictionary *> *_presets;
 	NSInteger _chosen;
 	double _seconds;
-	UIView *_column, *_mover;
+	UIView *_column;
+	// a copy of the whole screen, the editor's own stays untouched until Apply
+	AGACanvas *_screen;
 	UIScrollView *_list;
 	UIButton *_apply;
 	UISlider *_slider;
@@ -139,7 +103,7 @@ static UIImage *AGABrokenImage(void) {
 		_applied = [applied copy];
 		_presets = [AGAPresets() mutableCopy];
 		_chosen = -1;
-		_seconds = 1.6;
+		_seconds = 0;
 		self.modalPresentationStyle = UIModalPresentationOverFullScreen;
 		self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 	}
@@ -170,6 +134,7 @@ static UIImage *AGABrokenImage(void) {
 	[super viewDidDisappear:animated];
 	[_link invalidate];
 	_link = nil;
+	[_screen stopMedia];
 }
 
 - (void)build {
@@ -188,62 +153,96 @@ static UIImage *AGABrokenImage(void) {
 	_apply.layer.cornerRadius = 22;
 	[_apply setTitleColor:AGAColor(AGA_PANEL) forState:UIControlStateNormal];
 
-	UIView *preview = [[UIView alloc] initWithFrame:CGRectMake(16, top + 64, inner, 220)];
+	// as tall as the list below can spare
+	CGFloat tall = MIN(440, MAX(220, _size.height - top - bottom - 348));
+	UIView *preview = [[UIView alloc] initWithFrame:CGRectMake(16, top + 64, inner, tall)];
 	preview.backgroundColor = AGAColor(AGA_PREVIEW);
 	preview.layer.cornerRadius = 16;
 	preview.clipsToBounds = YES;
+	preview.userInteractionEnabled = NO;
 	preview.accessibilityLabel = @"Preview";
 	[_column addSubview:preview];
-	_mover = [[UIView alloc] initWithFrame:CGRectMake(inner / 2 - 28, 82, 56, 56)];
-	_mover.backgroundColor = AGAColor(AGA_PLAYHEAD);
-	_mover.layer.cornerRadius = 14;
-	[preview addSubview:_mover];
+	[self showScreen:preview];
 
-	_slider = [[UISlider alloc] initWithFrame:CGRectMake(16, top + 294, inner - 60, 44)];
-	_slider.minimumValue = 0.2;
+	_slider = [[UISlider alloc] initWithFrame:CGRectMake(16, top + tall + 74, inner - 60, 44)];
+	_slider.minimumValue = 0;
 	_slider.maximumValue = MAX(4, _seconds);
 	_slider.value = _seconds;
 	_slider.minimumTrackTintColor = UIColor.whiteColor;
 	_slider.maximumTrackTintColor = AGAColor(AGA_RAIL);
 	_slider.accessibilityLabel = @"Duration";
+	// only the bar shows, it is dragged without a knob
+	UIImage *none = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(1, 44)] imageWithActions:^(UIGraphicsImageRendererContext *context) {}];
+	[_slider setThumbImage:none forState:UIControlStateNormal];
+	[_slider setThumbImage:none forState:UIControlStateHighlighted];
 	[_slider addAction:[UIAction actionWithHandler:^(UIAction *action) {
 		[weakSelf setSeconds:round(((UISlider *)action.sender).value * 10) / 10];
 	}] forControlEvents:UIControlEventValueChanged];
 	[_column addSubview:_slider];
-	_time = AGAText(_column, CGRectMake(width - 64, top + 294, 48, 44), @"", 13, UIColor.whiteColor);
+	_time = AGAText(_column, CGRectMake(width - 64, top + tall + 74, 48, 44), @"", 13, UIColor.whiteColor);
 	_time.textAlignment = NSTextAlignmentRight;
 	[self setSeconds:_seconds];
 
-	CGFloat listTop = top + 348, footer = _size.height - bottom - 44;
-	_list = [[UIScrollView alloc] initWithFrame:CGRectMake(16, listTop, inner, MAX(44, footer - listTop - 8))];
+	CGFloat listTop = top + tall + 128;
+	_list = [[UIScrollView alloc] initWithFrame:CGRectMake(16, listTop, inner, MAX(44, _size.height - bottom - listTop))];
 	[_column addSubview:_list];
-	CGFloat half = (inner - 8) / 2;
-	UIButton *save = AGAButton(_column, CGRectMake(16, footer, half, 44), @"+ Save animation", nil, ^(UIButton *sender) { [weakSelf saveCurrent]; });
-	UIButton *clear = AGAButton(_column, CGRectMake(24 + half, footer, half, 44), @"Clear animation", nil, ^(UIButton *sender) { [weakSelf clear]; });
-	for (UIButton *button in @[save, clear]) {
-		button.backgroundColor = AGAColor(AGA_TILE);
-		button.layer.cornerRadius = 12;
-		button.titleLabel.font = AGAFont(13);
-	}
-	// only an element with two keyframes has something to save
-	save.enabled = [_canvas hasTransition:_element];
-	save.alpha = save.enabled ? 1 : 0.4;
-	clear.enabled = [_element[@"keys"] count] > 0;
-	clear.alpha = clear.enabled ? 1 : 0.4;
 	[self showList];
+}
+
+// the whole screen, wallpaper and every layer, fitted into the preview
+- (void)showScreen:(UIView *)preview {
+	[_screen stopMedia];
+	CGSize full = _canvas.bounds.size;
+	CGRect all = (CGRect){CGPointZero, full};
+	UIView *screen = [[UIView alloc] initWithFrame:all];
+	screen.clipsToBounds = YES;
+	UIImageView *wallpaper = [[UIImageView alloc] initWithImage:[UIImage imageWithContentsOfFile:AGA_WALLPAPER_FILE]];
+	wallpaper.frame = all;
+	wallpaper.backgroundColor = UIColor.blackColor;
+	wallpaper.contentMode = UIViewContentModeScaleAspectFill;
+	wallpaper.clipsToBounds = YES;
+	[screen addSubview:wallpaper];
+	_screen = [[AGACanvas alloc] initWithFrame:all theme:[_canvas storedTheme]];
+	[screen addSubview:_screen];
+	CGFloat scale = full.width > 0 && full.height > 0 ? MIN(preview.bounds.size.width / full.width, preview.bounds.size.height / full.height) : 1;
+	screen.center = CGPointMake(preview.bounds.size.width / 2, preview.bounds.size.height / 2);
+	screen.transform = CGAffineTransformMakeScale(scale, scale);
+	[preview addSubview:screen];
+	[self animateScreen];
+}
+
+// puts the chosen preset on the copy's layer, or takes it off again
+- (void)animateScreen {
+	NSUInteger index = [_canvas.elements indexOfObjectIdenticalTo:_element];
+	if (index >= _screen.elements.count) return;
+	NSMutableDictionary *layer = _screen.elements[index];
+	layer[@"keys"] = _element[@"keys"];
+	// the playhead first, the preset is measured from it
+	_screen.time = _canvas.time;
+	if (_chosen >= 0 && _seconds > 0) AGAPutPreset(_screen, layer, _presets[_chosen][@"tracks"], _seconds);
+	_screen.time = _canvas.time;
+	[_screen setNeedsDisplay];
+	_began = CACurrentMediaTime();
 }
 
 - (void)setSeconds:(double)seconds {
 	_seconds = seconds;
 	_time.text = [NSString stringWithFormat:@"%.1f s", seconds];
+	[self updateApply];
+	[self animateScreen];
+}
+
+// nothing to apply without a preset and some time to run it in
+- (void)updateApply {
+	_apply.enabled = _chosen >= 0 && _seconds > 0;
+	_apply.alpha = _apply.enabled ? 1 : 0.4;
 }
 
 - (void)showList {
 	__weak __typeof__(self) weakSelf = self;
 	[_list.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
 	CGFloat width = _list.bounds.size.width;
-	_apply.enabled = _chosen >= 0;
-	_apply.alpha = _chosen >= 0 ? 1 : 0.4;
+	[self updateApply];
 	if (!_presets.count) {
 		UIImageView *broken = [[UIImageView alloc] initWithImage:AGABrokenImage()];
 		broken.center = CGPointMake(width / 2, 116);
@@ -279,15 +278,13 @@ static UIImage *AGABrokenImage(void) {
 
 - (void)choose:(NSInteger)i {
 	_chosen = i;
-	[self setSeconds:MAX(0.2, [_presets[i][@"duration"] doubleValue])];
-	_slider.maximumValue = MAX(4, _seconds);
-	_slider.value = _seconds;
-	_began = CACurrentMediaTime();
+	[self animateScreen];
 	[self showList];
 }
 
 - (void)store {
 	AGASet(kPresets, [_presets copy]);
+	[self animateScreen];
 	[self showList];
 }
 
@@ -323,47 +320,9 @@ static UIImage *AGABrokenImage(void) {
 	[self store];
 }
 
-- (void)saveCurrent {
-	__weak __typeof__(self) weakSelf = self;
-	NSString *suggested = [NSString stringWithFormat:@"Preset %lu", (unsigned long)_presets.count + 1];
-	[self ask:@"Save preset" current:suggested done:^(NSString *name) {
-		__typeof__(self) me = weakSelf;
-		NSDictionary *preset = me ? AGACapture(me->_element, name) : nil;
-		if (!preset) return;
-		[me->_presets addObject:preset];
-		me->_chosen = me->_presets.count - 1;
-		[me store];
-		[me choose:me->_chosen];
-	}];
-}
-
-- (void)clear {
-	[_element removeObjectForKey:@"keys"];
-	[_canvas save];
-	[self dismissViewControllerAnimated:YES completion:nil];
-}
-
-// keyframes from the playhead on. Only the properties the preset holds are replaced
 - (void)apply {
-	if (_chosen < 0) return;
-	NSDictionary *tracks = _presets[_chosen][@"tracks"];
-	NSMutableDictionary *keys = [NSMutableDictionary dictionaryWithDictionary:_element[@"keys"] ?: @{}];
-	double now = _canvas.time;
-	for (NSString *key in tracks) {
-		NSString *mode = tracks[key][@"mode"];
-		double base = AGABase(_canvas, _element, key);
-		NSMutableArray *track = [NSMutableArray array];
-		for (NSArray *frame in tracks[key][@"frames"]) {
-			id value = frame[1];
-			if ([mode isEqual:@"+"]) value = @(base + [value doubleValue]);
-			else if ([mode isEqual:@"*"]) value = @(base * [value doubleValue]);
-			if ([key isEqual:@"alpha"] || [key isEqual:@"volume"]) value = @(MIN(100, [value doubleValue]));
-			NSNumber *at = @(now + [frame[0] doubleValue] * _seconds);
-			[track addObject:frame.count > 2 ? @[at, value, frame[2]] : @[at, value]];
-		}
-		keys[key] = [track copy];
-	}
-	_element[@"keys"] = [keys copy];
+	if (_chosen < 0 || _seconds <= 0) return;
+	AGAPutPreset(_canvas, _element, _presets[_chosen][@"tracks"], _seconds);
 	[_canvas save];
 	void (^applied)(void) = _applied;
 	[self dismissViewControllerAnimated:YES completion:applied];
@@ -371,29 +330,10 @@ static UIImage *AGABrokenImage(void) {
 
 #pragma mark Preview
 
-// runs the chosen preset on the square, then holds for a third as long
+// plays the copy from the playhead, then holds for a third as long
 - (void)tick {
-	_mover.transform = CGAffineTransformIdentity;
-	_mover.alpha = 1;
-	if (_chosen < 0 || UIAccessibilityIsReduceMotionEnabled()) return;
-	double u = MIN(1, fmod(CACurrentMediaTime() - _began, _seconds * 4 / 3) / _seconds);
-	NSDictionary *tracks = _presets[_chosen][@"tracks"];
-	double x = 0, y = 0, turn = 0, wide = 1, tall = 1, alpha = 1;
-	for (NSString *key in tracks) {
-		NSString *mode = tracks[key][@"mode"];
-		double v = AGASample(tracks[key][@"frames"], u);
-		// the preview is small, moves are shown at half size
-		if ([key isEqual:@"x"] && [mode isEqual:@"+"]) x = v / 2;
-		else if ([key isEqual:@"y"] && [mode isEqual:@"+"]) y = v / 2;
-		else if ([key isEqual:@"rot"] && [mode isEqual:@"+"]) turn = v * M_PI / 180;
-		else if ([key isEqual:@"scale"] && [mode isEqual:@"*"]) { wide *= v; tall *= v; }
-		else if ([key isEqual:@"w"] && [mode isEqual:@"*"]) wide *= v;
-		else if ([key isEqual:@"h"] && [mode isEqual:@"*"]) tall *= v;
-		else if ([key isEqual:@"alpha"]) alpha = [mode isEqual:@"="] ? v / 100 : v;
-	}
-	CGAffineTransform t = CGAffineTransformScale(CGAffineTransformMakeRotation(turn), wide, tall);
-	_mover.transform = CGAffineTransformConcat(t, CGAffineTransformMakeTranslation(x, y));
-	_mover.alpha = MAX(0, MIN(1, alpha));
+	if (_chosen < 0 || _seconds <= 0 || UIAccessibilityIsReduceMotionEnabled()) return;
+	_screen.time = _canvas.time + MIN(_seconds, fmod(CACurrentMediaTime() - _began, _seconds * 4 / 3));
 }
 
 @end

@@ -185,6 +185,8 @@ BOOL AGAHasTimedEffect(NSArray<NSDictionary *> *effects) {
 static double AGAProgress(NSDictionary *effect, double since, double left) {
 	double seconds = MAX(0.01, AGAEffectValue(effect, @"seconds"));
 	NSInteger when = AGAEffectValue(effect, @"when");
+	// never longer than the span it runs in, "Both" gets half each
+	seconds = MAX(0.01, MIN(seconds, when == 2 ? (since + left) / 2 : since + left));
 	double progress = 1;
 	if (when != 1) progress = MIN(progress, since / seconds);
 	if (when != 0) progress = MIN(progress, left / seconds);

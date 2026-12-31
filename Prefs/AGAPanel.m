@@ -80,6 +80,16 @@
 }
 
 - (void)dismiss {
+	// a picture of the panel slides away, the panel itself is gone at once
+	UIView *leaving = self.hidden ? nil : [self snapshotViewAfterScreenUpdates:NO];
+	if (leaving) {
+		leaving.frame = self.frame;
+		leaving.userInteractionEnabled = NO;
+		[self.superview insertSubview:leaving aboveSubview:self];
+		[UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut
+			animations:^{ leaving.transform = CGAffineTransformMakeTranslation(0, leaving.bounds.size.height); }
+			completion:^(BOOL finished) { [leaving removeFromSuperview]; }];
+	}
 	_canvas.showsCursor = NO;
 	_canvas.tool = @"move";
 	_name = nil;

@@ -1115,8 +1115,21 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 // how far into its clip the playhead is, and how much is left of it
 - (void)clip:(NSDictionary *)element since:(double *)since left:(double *)left {
 	double start = [element[@"start"] doubleValue], duration = [element[@"duration"] doubleValue];
+	double end = duration > 0 ? start + duration : self.length;
+	// keyframes mark where the element's animation begins and ends, effects keep inside them
+	double first = INFINITY, last = -INFINITY;
+	for (NSArray<NSArray *> *track in [element[@"keys"] allValues]) {
+		if (!track.count) continue;
+		first = MIN(first, [track.firstObject[0] doubleValue]);
+		last = MAX(last, [track.lastObject[0] doubleValue]);
+	}
+	// a single keyframe spans no time, the clip stays in charge then
+	if (last > first && MIN(end, last) > MAX(start, first)) {
+		start = MAX(start, first);
+		end = MIN(end, last);
+	}
 	*since = _time - start;
-	*left = (duration > 0 ? start + duration : self.length) - _time;
+	*left = end - _time;
 }
 
 // Wipe and Iris show only part of the element
