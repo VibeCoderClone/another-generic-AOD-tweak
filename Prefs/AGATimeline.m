@@ -198,6 +198,9 @@ static CGFloat AGAEdge(UIView *clip) {
 	NSUInteger _count;
 	CGFloat _scroll;
 	double _from, _start, _length;
+	// the dragged clip's keyframes and their marks, from before the drag
+	NSDictionary *_keys;
+	NSArray<NSNumber *> *_keyTimes;
 	NSInteger _edge;
 	UIPanGestureRecognizer *_scrub;
 	double _width;
@@ -631,6 +634,9 @@ static CGFloat AGAEdge(UIView *clip) {
 		_edge = x < AGAEdge(clip) ? -1 : x > clip.bounds.size.width - AGAEdge(clip) ? 1 : 0;
 		_start = [element[@"start"] doubleValue];
 		_length = [element[@"duration"] doubleValue];
+		// keyframes as they were, a move carries them along
+		_keys = element[@"keys"];
+		_keyTimes = clip.keyTimes;
 		_grab = point;
 		_axis = 0;
 		_lifted = nil;
@@ -660,6 +666,18 @@ static CGFloat AGAEdge(UIView *clip) {
 			_from = point.x;
 		}
 		if (_edge) _from = _grab.x;
+	}
+	// the hold menu lifts a still copy of the clip and hides the real one, so the drag
+	// wouldn't show until release. Moving takes the menu away, letting go brings it back
+	UIContextMenuInteraction *menu = nil;
+	for (id<UIInteraction> interaction in clip.interactions) {
+		if ([(NSObject *)interaction isKindOfClass:UIContextMenuInteraction.class]) menu = (UIContextMenuInteraction *)interaction;
+	}
+	if (!done && menu) {
+		[menu dismissMenu];
+		[clip removeInteraction:menu];
+	} else if (done && !menu) {
+		[clip addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];
 	}
 	if (_axis == 2) {
 		NSInteger rows = [self tracks].count;
@@ -695,6 +713,24 @@ static CGFloat AGAEdge(UIView *clip) {
 		if (_edge < 0 && _length > 0) start = MIN(start, _start + _length - 0.2);
 		element[@"start"] = @(start);
 		if (_edge < 0 && _length > 0) element[@"duration"] = @(_length + _start - start);
+		// keyframe times are on the timeline, so moving the clip moves them too. Trimming doesn't
+		if (!_edge && _keys.count) {
+			double shift = start - _start;
+			NSMutableDictionary *keys = [NSMutableDictionary dictionary];
+			for (NSString *name in _keys) {
+				NSMutableArray *track = [NSMutableArray array];
+				for (NSArray *frame in _keys[name]) {
+					NSMutableArray *moved = [frame mutableCopy];
+					moved[0] = @([frame[0] doubleValue] + shift);
+					[track addObject:[moved copy]];
+				}
+				keys[name] = [track copy];
+			}
+			element[@"keys"] = [keys copy];
+			NSMutableArray *times = [NSMutableArray array];
+			for (NSNumber *time in _keyTimes) [times addObject:@(time.doubleValue + shift)];
+			clip.keyTimes = times;
+		}
 	}
 	[self update];
 	[_canvas setNeedsDisplay];

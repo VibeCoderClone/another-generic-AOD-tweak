@@ -378,12 +378,10 @@ static const CGFloat AGAPanelWide = 500;
 	// vertical frames get more of the screen
 	CGFloat share = design.height > design.width ? 0.44 : 0.28;
 	CGFloat top = safe.top + 52, height = _full ? size.height - top - safe.bottom - 52 : MAX(220, size.height * share);
-	// but the preview stays clear of an open panel
-	// on the select page, also leave room for the time, the ruler and one track
-	// taller pages still leave the transport row, for the keyframe button
-	CGFloat page = _panel.pageHeight, track = page < 380 ? 118 : [_panel keyframeKeys].count ? 56 : 0;
-	if (!_full && !_panel.hidden) height = MIN(height, MAX(180, size.height - top - safe.bottom - panelWidth / 390 * page - track));
-	CGFloat width = panelWidth, tall = width / 390 * page;
+	// room is kept for the tallest panel page (400) and the transport row (56), open or
+	// not, so the preview stays put while moving between pages
+	if (!_full) height = MIN(height, MAX(180, size.height - top - safe.bottom - panelWidth / 390 * 400 - 56));
+	CGFloat width = panelWidth, tall = width / 390 * _panel.pageHeight;
 	// the background still reaches the bottom edge, only the controls move above the home indicator
 	CGFloat inset = _keyboard > 0 ? 0 : safe.bottom;
 	CGFloat panel = _panel.hidden ? 0 : tall + inset;

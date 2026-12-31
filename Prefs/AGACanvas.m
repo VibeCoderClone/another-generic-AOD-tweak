@@ -676,7 +676,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 - (void)play {
 	if (_clock) return;
 	double finish = self.finish;
-	BOOL held = finish < self.length && fabs(_time - (finish - 0.001)) < 0.0005;
+	BOOL held = _onAOD && finish < self.length && fabs(_time - (finish - 0.001)) < 0.0005;
 	if (held || _time >= self.length - 0.05) self.time = 0;
 	_playing = YES;
 	_last = 0;
@@ -723,20 +723,21 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 		done();
 		return;
 	}
-	// a Loop section repeats as soon as the playhead reaches its end
+	// on the AOD a Loop section repeats as soon as the playhead reaches its end
 	double from = 0, to = 0;
-	if ([self section:@"loop" after:_time from:&from to:&to] && next >= to) {
+	if (_onAOD && [self section:@"loop" after:_time from:&from to:&to] && next >= to) {
 		self.time = from + fmod(next - to, to - from);
 		[self syncMedia];
 		return;
 	}
-	double length = self.length, finish = self.finish;
+	// the AOD keeps the End section for leaving, the editor plays straight through it
+	double length = self.length, finish = _onAOD ? self.finish : length;
 	// already inside the End section, so play it out
 	if (_time >= finish) finish = length;
-	if (next >= finish && [_theme[@"loop"] boolValue] && finish > 0) {
-		// round again, but a Start section only plays the first time
-		double first = 0, intro = 0;
-		if (![self section:@"start" after:0 from:&first to:&intro] || intro >= finish - 0.1) intro = 0;
+	// a Start section only plays the first time, and what follows it repeats
+	double first = 0, intro = 0;
+	if (![self section:@"start" after:0 from:&first to:&intro] || intro >= finish - 0.1) intro = 0;
+	if (next >= finish && ([_theme[@"loop"] boolValue] || intro > 0) && finish > 0) {
 		self.time = intro + fmod(next - finish, finish - intro);
 		[self syncMedia];
 		return;

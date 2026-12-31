@@ -107,6 +107,9 @@ static inline BOOL AGAIsPlainNull(NSDictionary *element) {
 @property (nonatomic, copy) void (^edited)(void);
 - (void)play;
 - (void)pause;
+// set on the AOD: the Loop section repeats and playback stops before the End section.
+// The editor plays straight through both
+@property (nonatomic) BOOL onAOD;
 // plays the section marked End once, then calls done. NO when there is none
 - (BOOL)playEnding:(void (^)(void))done;
 // any element has a clip range or keyframes

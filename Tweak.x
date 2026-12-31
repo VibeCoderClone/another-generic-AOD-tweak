@@ -304,6 +304,7 @@ static UIImage *agaWallpaper(void) {
 	// the theme is relative, so it is laid out for this screen and never scaled
 	_canvas = [[AGACanvas alloc] initWithFrame:self.view.bounds theme:theme];
 	_canvas.userInteractionEnabled = NO;
+	_canvas.onAOD = YES;
 	// the screen edge clips already, and the burn-in shift needs what lies just outside
 	_canvas.clipsElements = NO;
 	// exactly the screen, anything bigger shows the picture zoomed in
@@ -1404,7 +1405,7 @@ static void agaExpectStep(CFTimeInterval pressed) {
 	}
 	// second press wakes to the lock screen, or back to the AOD if the pocket had it blanked
 	if (agaWindow && agaCovered) agaTapped(@"sleep button");
-	else if (agaWindow) agaHide(@"sleep button");
+	else if (agaWindow) agaLeave(@"sleep button"); // plays the End section first
 	else if (!agaShow()) {
 		AGALog(@"falling back to normal sleep");
 		%orig;
