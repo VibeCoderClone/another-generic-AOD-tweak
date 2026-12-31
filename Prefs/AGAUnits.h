@@ -65,6 +65,18 @@ static inline NSDictionary *AGAConvertElement(NSDictionary *element, CGSize canv
 	convert(@"h", tall, 0);
 	for (NSString *key in @[@"font", @"radius", @"line", @"strokeWidth", @"borderWidth", @"outlineWidth", @"padding", @"bgX", @"bgY", @"bgRadius", @"panX", @"panY"]) convert(key, unit, 0);
 	if (keys) result[@"keys"] = [keys copy];
+	NSArray *effects = result[@"effects"];
+	if ([effects isKindOfClass:NSArray.class]) {
+		NSMutableArray *converted = [NSMutableArray array];
+		for (NSDictionary *effect in effects) {
+			NSMutableDictionary *own = [effect mutableCopy];
+			for (NSString *key in @[@"dx", @"dy", @"radius", @"size", @"border"]) {
+				if (own[key]) own[key] = AGAConvertNumber(own[key], unit, 0, store);
+			}
+			[converted addObject:[own copy]];
+		}
+		result[@"effects"] = converted;
+	}
 	return result;
 }
 

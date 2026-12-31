@@ -14,6 +14,8 @@
 	UIView *_page;
 	NSString *_name, *_tab, *_group, *_tool, *_colorKey, *_section;
 	NSUInteger _stop;
+	// the effect whose settings are showing, -1 for none
+	NSInteger _openEffect;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -27,6 +29,7 @@
 		_tool = @"pen";
 		_colorKey = @"color";
 		_section = @"mask";
+		_openEffect = -1;
 	}
 	return self;
 }
@@ -53,6 +56,7 @@
 		_canvas.tool = @"move";
 	}
 	BOOL opening = self.hidden;
+	if (![page isEqual:@"effect"]) _openEffect = -1;
 	_name = page;
 	[_page removeFromSuperview];
 	_page = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 380)];
@@ -524,19 +528,44 @@
 	NSMutableDictionary *element = _canvas.selected;
 	[self round:CGRectMake(16, 16, 44, 44) icon:@"tab-special" on:NO tap:^{}].accessibilityLabel = @"Effects";
 	[self back:@"select"];
-	void (^changed)(NSArray *) = ^(NSArray *effects) {
+	void (^changed)(NSArray *, BOOL, NSString *) = ^(NSArray *effects, BOOL commit, NSString *name) {
 		AGASetEffects(element, effects);
-		[weakSelf.canvas save];
-		[weakSelf rebuild];
+		AGACanvas *canvas = weakSelf.canvas;
+		if (!commit) {
+			[canvas setNeedsDisplay];
+			return;
+		}
+		[canvas save];
+		// a transition or a sound only shows while the timeline runs
+		if (AGAIsTransition(name) || AGAIsSoundEffect(name)) {
+			[canvas pause];
+			canvas.time = [element[@"start"] doubleValue];
+			[canvas play];
+		}
+		if (!effects.count) [weakSelf rebuild];
 	};
 	NSArray *effects = AGAEffectsOf(element);
-	if (effects.count) [_page addSubview:[[AGAEffectList alloc] initWithFrame:CGRectMake(16, 72, 358, 328) effects:effects changed:changed]];
-	else AGAText(_page, CGRectMake(0, 190, 390, 20), @"No active effect", 15, AGAColor(AGA_MUTED));
-	[self round:CGRectMake(326, 332, 44, 44) icon:@"plus" on:NO tap:^{
+	if (effects.count) {
+		[_page addSubview:[[AGAEffectList alloc] initWithFrame:CGRectMake(16, 72, 358, 328) effects:effects open:_openEffect changed:changed opened:^(NSInteger open) {
+			__typeof__(self) me = weakSelf;
+			if (me) me->_openEffect = open;
+		}]];
+	} else {
+		AGAText(_page, CGRectMake(0, 190, 390, 20), @"No active effect", 15, AGAColor(AGA_MUTED));
+	}
+	// up by "back", or it would cover the open settings
+	[self round:CGRectMake(244, 16, 44, 44) icon:@"plus" on:NO tap:^{
 		__typeof__(self) me = weakSelf;
 		if (!me || !element) return;
-		AGAEffectsPage *page = [[AGAEffectsPage alloc] initWithPicked:^(NSString *name) {
-			changed([AGAEffectsOf(element) arrayByAddingObject:@{@"name": name}]);
+		BOOL sound = [element[@"type"] isEqual:@"audio"] || [element[@"kind"] isEqual:@"video"];
+		AGAEffectsPage *page = [[AGAEffectsPage alloc] initWithSound:sound picture:![element[@"type"] isEqual:@"audio"] picked:^(NSString *name) {
+			NSArray *now = [AGAEffectsOf(element) arrayByAddingObject:AGANewEffect(name)];
+			__typeof__(self) strong = weakSelf;
+			if (!strong) return;
+			// opened, so its settings are right there
+			strong->_openEffect = now.count - 1;
+			changed(now, YES, name);
+			[strong rebuild];
 		}];
 		[me.host presentViewController:page animated:YES completion:nil];
 	}].accessibilityLabel = @"Add effect";

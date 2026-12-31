@@ -1,5 +1,6 @@
 #import "AGACanvas.h"
 #import "AGAEffects.h"
+#import "AGAAudioFX.h"
 #import "AGAGraph.h"
 #import "AGALog.h"
 #import "AGADesignIcons.h"
@@ -163,6 +164,9 @@ static UIImage *AGAGif(NSString *path) {
 @interface AGAVideoView : UIView
 @property (nonatomic, strong) AVQueuePlayer *player;
 @property (nonatomic, strong) AVPlayerLooper *looper;
+@property (nonatomic, strong) AGAAudioFX *sounds;
+// how the frames must be turned to stand upright, 0 until known
+@property (nonatomic) CGImagePropertyOrientation upright;
 @end
 @implementation AGAVideoView
 + (Class)layerClass {
@@ -176,6 +180,7 @@ static UIImage *AGAGif(NSString *path) {
 		_looper = [AVPlayerLooper playerLooperWithPlayer:_player templateItem:[AVPlayerItem playerItemWithURL:[NSURL fileURLWithPath:path]]];
 		((AVPlayerLayer *)self.layer).player = _player;
 		((AVPlayerLayer *)self.layer).videoGravity = AVLayerVideoGravityResize;
+		_sounds = [[AGAAudioFX alloc] initWithPlayer:_player looper:_looper];
 	}
 	return self;
 }
@@ -184,23 +189,79 @@ static UIImage *AGAGif(NSString *path) {
 }
 @end
 
+// draws the element itself, below its video or GIF
+@class AGAElementView;
+@interface AGAContentView : UIView
+@property (nonatomic, weak) AGAElementView *owner;
+@end
+
 @interface AGAElementView : UIView
 @property (nonatomic, strong) NSMutableDictionary *element;
 @property (nonatomic, weak) AGACanvas *canvas;
 @property (nonatomic, strong) UIView *media;
+// everything the element shows, Wipe and Iris cut this
+@property (nonatomic, strong, readonly) UIView *stage;
+@property (nonatomic, strong, readonly) AGAContentView *content;
+// holds the media at the size of the frame
+@property (nonatomic, strong, readonly) UIView *frameBox;
+// a video or GIF with picture effects is shown here, one rendered frame at a time
+@property (nonatomic, strong, readonly) UIImageView *processed;
 // room around the frame for strokes, backgrounds and shadows
 @property (nonatomic) CGFloat spill;
 // what was last drawn, so moving a layer doesn't redraw it
 @property (nonatomic, strong) NSArray *look;
+// used as the mask of a video or GIF, which is its whole box
+@property (nonatomic) BOOL silhouette;
+// the frame last read, and what it was last rendered with
+@property (nonatomic, strong) CIImage *frameImage, *underImage;
+@property (nonatomic, strong) NSArray *pumped;
+@property (nonatomic) NSUInteger frameIndex;
+- (void)fit;
 @end
 
 @interface AGACanvas (Drawing)
 - (void)drawElement:(NSDictionary *)element in:(CGRect)bounds;
 @end
 
-@implementation AGAElementView
+@implementation AGAContentView
 - (void)drawRect:(CGRect)rect {
-	[self.canvas drawElement:self.element in:CGRectInset(self.bounds, self.spill, self.spill)];
+	AGAElementView *owner = self.owner;
+	// the rendered frames have it all already
+	if (owner.processed.image) return;
+	CGRect inner = CGRectInset(self.bounds, owner.spill, owner.spill);
+	if (owner.silhouette) {
+		[UIColor.blackColor setFill];
+		[[UIBezierPath bezierPathWithRoundedRect:inner cornerRadius:owner.layer.cornerRadius ?: owner.frameBox.layer.cornerRadius] fill];
+		return;
+	}
+	[owner.canvas drawElement:owner.element in:inner];
+}
+@end
+
+@implementation AGAElementView
+- (instancetype)initWithFrame:(CGRect)frame {
+	if ((self = [super initWithFrame:frame])) {
+		_stage = [UIView new];
+		_content = [AGAContentView new];
+		_content.owner = self;
+		_content.opaque = NO;
+		_content.backgroundColor = UIColor.clearColor;
+		_window_ = [UIView new];
+		_window_.clipsToBounds = YES;
+		_processed = [UIImageView new];
+		_processed.hidden = YES;
+		[self addSubview:_stage];
+		for (UIView *view in @[_content, _window_, _processed]) [_stage addSubview:view];
+	}
+	return self;
+}
+// right away, masks and thumbnails are read before the next layout
+- (void)fit {
+	CGRect all = (CGRect){CGPointZero, self.bounds.size};
+	_stage.frame = all;
+	_content.frame = all;
+	_processed.frame = all;
+	_window_.frame = CGRectInset(all, _spill, _spill);
 }
 @end
 
@@ -269,8 +330,10 @@ static UIImage *AGAGif(NSString *path) {
 	BOOL _solo;
 	// by element: what scripts set, drawn in place of its own values, and what is still moving
 	NSMapTable *_live, *_animations;
-	CADisplayLink *_link, *_clock;
+	CADisplayLink *_link, *_clock, *_pump;
 	CFTimeInterval _last;
+	// stopMedia was called, the frame pump must stay off
+	BOOL _stopped;
 }
 
 static BOOL AGAIsLabel(NSDictionary *element) {
@@ -536,7 +599,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 
 - (BOOL)timed {
 	for (NSDictionary *element in _elements) {
-		if (element[@"start"] || element[@"duration"] || element[@"keys"] || [element[@"type"] isEqual:@"audio"]) return YES;
+		if (element[@"start"] || element[@"duration"] || element[@"keys"] || [element[@"type"] isEqual:@"audio"] || AGAHasTimedEffect(AGAShownEffects(element))) return YES;
 	}
 	return NO;
 }
@@ -623,7 +686,13 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 // the display link would keep a discarded canvas alive
 - (void)willMoveToWindow:(UIWindow *)window {
 	[super willMoveToWindow:window];
-	if (!window) [self pause];
+	if (!window) {
+		[self pause];
+		[_pump invalidate];
+		_pump = nil;
+	} else {
+		[self setNeedsLayout];
+	}
 }
 
 - (void)splitSelected {
@@ -740,7 +809,8 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	if (![element[@"borderInner"] boolValue]) extra = MAX(extra, [self value:@"borderWidth" of:element]);
 	extra = MAX(extra, [self value:@"outlineWidth" of:element] * 3);
 	if ([[self read:@"bg" of:element] boolValue]) extra = MAX(extra, fabs([self value:@"padding" of:element]) + MAX(fabs([self value:@"bgX" of:element]), fabs([self value:@"bgY" of:element])));
-	if (AGAEffectsOf(element).count) extra = MAX(extra, 24);
+	NSArray *pictures = AGAPictureEffects(AGAShownEffects(element));
+	if (pictures.count) extra += AGAEffectReach(pictures, [self frameOf:element].size) + 2;
 	return ceil(extra);
 }
 
@@ -904,7 +974,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 		[live addObject:element];
 		AGAElementView *view = [_views objectForKey:element];
 		if (!view) {
-			view = [AGAElementView new];
+			view = [[AGAElementView alloc] initWithFrame:CGRectZero];
 			view.element = element;
 			view.canvas = self;
 			view.userInteractionEnabled = NO;
@@ -928,6 +998,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 		NSDictionary *mask = [self maskOf:element];
 		[self finish:[_views objectForKey:element] maskedBy:mask ? [_views objectForKey:mask] : nil];
 	}
+	[self updatePump];
 }
 
 // creates the player for a video or GIF, once
@@ -940,7 +1011,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	}
 	view.media = [@[@"video", @"audio"] containsObject:element[@"kind"] ?: @""] ? [[AGAVideoView alloc] initWithPath:path] : [[UIImageView alloc] initWithImage:AGAGif(path)];
 	if ([view.media isKindOfClass:AGAVideoView.class]) ((AGAVideoView *)view.media).player.muted = !_sound;
-	[view addSubview:view.media];
+	[view.frameBox addSubview:view.media];
 }
 
 - (NSArray<AVQueuePlayer *> *)players {
@@ -975,12 +1046,16 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 }
 
 - (void)resumeMedia {
+	_stopped = NO;
 	self.sound = YES;
 	// layout gives each paused player its rate back, hidden and speed included
 	if ([self timed]) [self play];
 	[self setNeedsDisplay];
 }
 - (void)stopMedia {
+	_stopped = YES;
+	[_pump invalidate];
+	_pump = nil;
 	[self pause];
 	for (AVQueuePlayer *player in [self players]) [player pause];
 	self.sound = NO;
@@ -1007,14 +1082,218 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	view.transform = CGAffineTransformIdentity;
 	view.bounds = CGRectMake(0, 0, frame.size.width + spill * 2, frame.size.height + spill * 2);
 	CGPoint drift = CGRectContainsRect(frame, self.bounds) ? CGPointZero : _drift;
-	view.center = CGPointMake(CGRectGetMidX(frame) + drift.x, CGRectGetMidY(frame) + drift.y);
-	view.transform = [self transformOf:element];
+	AGAMotion motion = [self motionOf:element];
+	CGPoint middle = CGPointMake(CGRectGetMidX(frame) + drift.x, CGRectGetMidY(frame) + drift.y);
+	// all the way off the canvas and no further
+	CGFloat halfWide = view.bounds.size.width / 2, halfTall = view.bounds.size.height / 2;
+	middle.x += motion.slide.x * (motion.slide.x < 0 ? middle.x + halfWide : self.bounds.size.width - middle.x + halfWide);
+	middle.y += motion.slide.y * (motion.slide.y < 0 ? middle.y + halfTall : self.bounds.size.height - middle.y + halfTall);
+	view.center = middle;
+	view.transform = CGAffineTransformScale([self transformOf:element], MAX(0.001, motion.scale), MAX(0.001, motion.scale));
 	// a matte only lends its shape: invisible, but still selectable and movable
-	view.alpha = [self isMatte:element] ? 0 : [self value:@"alpha" of:element] / 100;
+	view.alpha = [self isMatte:element] ? 0 : [self value:@"alpha" of:element] / 100 * motion.alpha;
 	view.hidden = [self flag:@"hidden" of:element] || ![self onAir:element];
 	view.layer.compositingFilter = element[@"blend"];
-	view.layer.cornerRadius = [element[@"type"] isEqual:@"picture"] ? [self value:@"radius" of:element] : 0;
-	view.media.frame = [self contentOf:element in:CGRectInset(view.bounds, view.spill, view.spill)];
+	CGFloat radius = [element[@"type"] isEqual:@"picture"] ? [self value:@"radius" of:element] : 0;
+	view.layer.cornerRadius = spill > 0 ? 0 : radius;
+	[view fit];
+	view.frameBox.layer.cornerRadius = radius;
+	view.media.frame = [self contentOf:element in:view.frameBox.bounds];
+	[self cut:view.stage with:motion];
+}
+
+#pragma mark - Effects over time
+
+- (AGAMotion)motionOf:(NSDictionary *)element {
+	NSArray *effects = AGAShownEffects(element);
+	double since = 0, left = 0;
+	if (AGAHasTimedEffect(effects)) [self clip:element since:&since left:&left];
+	else effects = @[];
+	return AGAMotionFor(effects, since, left);
+}
+
+// how far into its clip the playhead is, and how much is left of it
+- (void)clip:(NSDictionary *)element since:(double *)since left:(double *)left {
+	double start = [element[@"start"] doubleValue], duration = [element[@"duration"] doubleValue];
+	*since = _time - start;
+	*left = (duration > 0 ? start + duration : self.length) - _time;
+}
+
+// Wipe and Iris show only part of the element
+- (void)cut:(UIView *)stage with:(AGAMotion)motion {
+	BOOL wiped = NO;
+	for (int i = 0; i < 4; i++) wiped |= motion.wipe[i] < 1;
+	if (!wiped && motion.iris >= 1) {
+		stage.layer.mask = nil;
+		return;
+	}
+	CGFloat w = stage.bounds.size.width, h = stage.bounds.size.height;
+	// from the left, right, top and bottom
+	CGFloat x = w * (1 - motion.wipe[1]), y = h * (1 - motion.wipe[3]);
+	CGRect shown = CGRectMake(x, y, MAX(0, w * motion.wipe[0] - x), MAX(0, h * motion.wipe[2] - y));
+	UIBezierPath *path = [UIBezierPath bezierPathWithRect:shown];
+	CAShapeLayer *mask = [stage.layer.mask isKindOfClass:CAShapeLayer.class] ? (CAShapeLayer *)stage.layer.mask : [CAShapeLayer layer];
+	[CATransaction begin];
+	[CATransaction setDisableActions:YES];
+	if (motion.iris < 1) {
+		CGFloat radius = motion.iris * hypot(w, h) / 2;
+		path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(w / 2 - radius, h / 2 - radius, radius * 2, radius * 2)];
+		// together with a wipe, only where both allow
+		if (wiped) {
+			CALayer *box = [CALayer layer];
+			box.frame = shown;
+			box.backgroundColor = UIColor.blackColor.CGColor;
+			mask.mask = box;
+		} else {
+			mask.mask = nil;
+		}
+	} else {
+		mask.mask = nil;
+	}
+	mask.frame = stage.bounds;
+	mask.path = path.CGPath;
+	stage.layer.mask = mask;
+	[CATransaction commit];
+}
+
+#pragma mark - Effects on video and GIF
+
+- (BOOL)renders:(AGAElementView *)view {
+	return view.media && ![view.element[@"kind"] isEqual:@"audio"] && AGAPictureEffects(AGAShownEffects(view.element)).count;
+}
+
+// runs only while some layer needs it, a still picture lets the display idle
+- (void)updatePump {
+	BOOL needed = NO;
+	for (AGAElementView *view in _views.objectEnumerator) {
+		if ([self renders:view]) {
+			needed = YES;
+			// a new setting shows at once, not at the next frame
+			if (view.pumped && !view.hidden && ![[self lookOf:view] isEqual:view.pumped]) [self render:view];
+		} else if (view.processed.image) {
+			view.processed.image = nil;
+			view.processed.hidden = YES;
+			view.frameBox.hidden = NO;
+			view.frameImage = view.underImage = nil;
+			view.pumped = nil;
+			[view.content setNeedsDisplay];
+		}
+	}
+	if (needed && self.window && !_stopped) {
+		if (_pump) return;
+		_pump = [CADisplayLink displayLinkWithTarget:self selector:@selector(pump:)];
+		_pump.preferredFramesPerSecond = 20;
+		[_pump addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+	} else {
+		[_pump invalidate];
+		_pump = nil;
+	}
+}
+
+- (void)pump:(CADisplayLink *)link {
+	if (self.hidden) return;
+	for (AGAElementView *view in _views.objectEnumerator) {
+		if (!view.hidden && [self renders:view]) [self render:view];
+	}
+}
+
+// reads the newest frame of a video or GIF, YES when it is another one than before
+- (BOOL)readFrame:(AGAElementView *)view {
+	if ([view.media isKindOfClass:AGAVideoView.class]) {
+		AGAVideoView *video = (AGAVideoView *)view.media;
+		AVPlayerItem *item = video.player.currentItem;
+		if (!item) return NO;
+		AVPlayerItemVideoOutput *output = nil;
+		for (AVPlayerItemOutput *other in item.outputs) {
+			if ([other isKindOfClass:AVPlayerItemVideoOutput.class]) output = (AVPlayerItemVideoOutput *)other;
+		}
+		// the looper moves between items, each needs its own
+		if (!output) {
+			output = [[AVPlayerItemVideoOutput alloc] initWithPixelBufferAttributes:@{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)}];
+			[item addOutput:output];
+		}
+		CMTime now = item.currentTime;
+		if (view.frameImage && ![output hasNewPixelBufferForItemTime:now]) return NO;
+		CVPixelBufferRef buffer = [output copyPixelBufferForItemTime:now itemTimeForDisplay:NULL];
+		if (!buffer) return NO;
+		CIImage *frame = [CIImage imageWithCVPixelBuffer:buffer];
+		CVPixelBufferRelease(buffer);
+		if (!video.upright) {
+			AVAssetTrack *track = [item.asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+			CGAffineTransform turn = track ? track.preferredTransform : CGAffineTransformIdentity;
+			video.upright = turn.b == 1 && turn.c == -1 ? kCGImagePropertyOrientationRight
+				: turn.b == -1 && turn.c == 1 ? kCGImagePropertyOrientationLeft
+				: turn.a == -1 && turn.d == -1 ? kCGImagePropertyOrientationDown : kCGImagePropertyOrientationUp;
+		}
+		view.frameImage = [frame imageByApplyingCGOrientation:video.upright];
+		return YES;
+	}
+	UIImage *gif = ((UIImageView *)view.media).image;
+	NSArray<UIImage *> *frames = gif.images ?: (gif ? @[gif] : @[]);
+	if (!frames.count) return NO;
+	double speed = [self value:@"speed" of:view.element] / 100;
+	NSUInteger index = gif.duration > 0 ? (NSUInteger)(fmod(CACurrentMediaTime() * speed, gif.duration) / gif.duration * frames.count) : 0;
+	index = MIN(index, frames.count - 1);
+	if (view.frameImage && index == view.frameIndex) return NO;
+	view.frameIndex = index;
+	view.frameImage = [CIImage imageWithCGImage:frames[index].CGImage];
+	return YES;
+}
+
+- (void)render:(AGAElementView *)view {
+	BOOL fresh = [self readFrame:view];
+	CIImage *frame = view.frameImage;
+	CGSize size = view.bounds.size;
+	if (!frame || size.width < 1 || size.height < 1) return;
+	NSArray *look = [self lookOf:view];
+	BOOL changed = ![look isEqual:view.pumped];
+	if (!fresh && !changed) return;
+	view.pumped = look;
+	NSDictionary *element = view.element;
+	// pixels per point, capped to spare memory and battery
+	CGFloat scale = MIN(UIScreen.mainScreen.scale, 900 / MAX(size.width, size.height));
+	CGRect canvas = CGRectMake(0, 0, round(size.width * scale), round(size.height * scale));
+	CGRect inner = CGRectInset((CGRect){CGPointZero, size}, view.spill, view.spill);
+	if (changed || !view.underImage) {
+		// the background, border and so on, which sit below the frames
+		UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+		format.opaque = NO;
+		format.scale = scale;
+		format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+		UIImage *under = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+			[self drawPlain:element in:inner];
+		}];
+		view.underImage = under.CGImage ? [CIImage imageWithCGImage:under.CGImage] : nil;
+	}
+	// CoreImage counts upwards from the bottom
+	CGRect (^pixels)(CGRect) = ^(CGRect r) {
+		return CGRectMake(r.origin.x * scale, (size.height - CGRectGetMaxY(r)) * scale, r.size.width * scale, r.size.height * scale);
+	};
+	CGRect box = pixels(inner), place = pixels([self contentOf:element in:inner]), from = frame.extent;
+	if (from.size.width < 1 || from.size.height < 1) return;
+	CGAffineTransform fit = CGAffineTransformMakeTranslation(place.origin.x, place.origin.y);
+	fit = CGAffineTransformScale(fit, place.size.width / from.size.width, place.size.height / from.size.height);
+	fit = CGAffineTransformTranslate(fit, -from.origin.x, -from.origin.y);
+	CIImage *picture = [[frame imageByApplyingTransform:fit] imageByCroppingToRect:box];
+	CGFloat radius = MIN([self value:@"radius" of:element] * scale, MIN(box.size.width, box.size.height) / 2);
+	if ([element[@"type"] isEqual:@"picture"] && radius > 0) {
+		CIFilter *round = [CIFilter filterWithName:@"CIRoundedRectangleGenerator" withInputParameters:@{
+			@"inputExtent": [CIVector vectorWithCGRect:box], @"inputRadius": @(radius), @"inputColor": CIColor.whiteColor}];
+		if (round.outputImage) picture = [picture imageByApplyingFilter:@"CISourceInCompositing" withInputParameters:@{kCIInputBackgroundImageKey: round.outputImage}];
+	}
+	CIImage *below = view.underImage ?: [[CIImage imageWithColor:CIColor.clearColor] imageByCroppingToRect:canvas];
+	CIImage *whole = [[picture imageByCompositingOverImage:below] imageByCroppingToRect:canvas];
+	whole = AGAApplyEffects(whole, AGAShownEffects(element), box, scale, (uint32_t)[self value:@"color" of:element]);
+	CGImageRef result = [AGARenderContext() createCGImage:whole fromRect:canvas];
+	if (!result) return;
+	BOOL first = !view.processed.image;
+	view.processed.image = [UIImage imageWithCGImage:result scale:scale orientation:UIImageOrientationUp];
+	CGImageRelease(result);
+	if (first) {
+		view.processed.hidden = NO;
+		view.frameBox.hidden = YES;
+		[view.content setNeedsDisplay];
+	}
 }
 
 // everything that changes the pixels. position, rotation and opacity don't, the view handles those
@@ -1037,7 +1316,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	NSArray *look = [self lookOf:view];
 	if ([look isEqual:view.look]) return;
 	view.look = look;
-	[view setNeedsDisplay];
+	[view.content setNeedsDisplay];
 }
 
 - (void)finish:(AGAElementView *)view maskedBy:(AGAElementView *)base {
@@ -1046,7 +1325,15 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	view.hidden = view.hidden || base.hidden;
 	if ([view.media isKindOfClass:AGAVideoView.class]) {
 		AVQueuePlayer *player = ((AGAVideoView *)view.media).player;
-		player.volume = [self value:@"volume" of:element] / 100;
+		NSArray *effects = AGAShownEffects(element);
+		[((AGAVideoView *)view.media).sounds setEffects:effects];
+		double share = 1;
+		if (AGAHasTimedEffect(effects)) {
+			double since, left;
+			[self clip:element since:&since left:&left];
+			share = AGACrossfadeFor(effects, since, left);
+		}
+		player.volume = [self value:@"volume" of:element] / 100 * share;
 		// a blanked AOD hides the canvas, and redraws must not restart its videos
 		BOOL silent = view.hidden || self.hidden || ([element[@"kind"] isEqual:@"audio"] && !_playing);
 		float rate = silent ? 0 : [self value:@"speed" of:element] / 100;
@@ -1083,7 +1370,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	}
 	AGAElementView *mask = [view.maskView isKindOfClass:AGAElementView.class] ? (AGAElementView *)view.maskView : nil;
 	if (!mask) {
-		mask = [AGAElementView new];
+		mask = [[AGAElementView alloc] initWithFrame:CGRectZero];
 		mask.canvas = self;
 		mask.opaque = NO;
 		mask.clipsToBounds = YES;
@@ -1092,15 +1379,21 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	mask.element = base.element;
 	mask.spill = base.spill;
 	// a video or GIF has nothing to draw, its whole box is the mask
-	mask.backgroundColor = base.element[@"media"] ? UIColor.blackColor : UIColor.clearColor;
+	mask.silhouette = base.element[@"media"] != nil;
+	mask.backgroundColor = UIColor.clearColor;
 	mask.layer.cornerRadius = base.layer.cornerRadius;
-	mask.alpha = [self value:@"alpha" of:base.element] / 100;
+	mask.frameBox.layer.cornerRadius = base.frameBox.layer.cornerRadius;
+	// the mask's transitions count too
+	AGAMotion motion = [self motionOf:base.element];
+	mask.alpha = [self value:@"alpha" of:base.element] / 100 * motion.alpha;
 	double turn = [self value:@"rot" of:view.element] * M_PI / 180;
 	CGPoint offset = CGPointApplyAffineTransform(CGPointMake(base.center.x - view.center.x, base.center.y - view.center.y), CGAffineTransformMakeRotation(-turn));
 	mask.transform = CGAffineTransformIdentity;
 	mask.bounds = base.bounds;
 	mask.center = CGPointMake(CGRectGetMidX(view.bounds) + offset.x, CGRectGetMidY(view.bounds) + offset.y);
-	mask.transform = CGAffineTransformMakeRotation([self value:@"rot" of:base.element] * M_PI / 180 - turn);
+	mask.transform = CGAffineTransformScale(CGAffineTransformMakeRotation([self value:@"rot" of:base.element] * M_PI / 180 - turn), MAX(0.001, motion.scale), MAX(0.001, motion.scale));
+	[mask fit];
+	[self cut:mask.stage with:motion];
 	[self redraw:mask];
 }
 
@@ -1215,10 +1508,10 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 		}
 		CGContextSetAlpha(graphics, [self value:@"alpha" of:element] / 100);
 		CGContextBeginTransparencyLayer(graphics, NULL);
-		if ([element[@"type"] isEqual:@"picture"]) {
+		if ([element[@"type"] isEqual:@"picture"] && element[@"media"]) {
 			// videos and GIFs show their poster
 			[[UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:[self value:@"radius" of:element]] addClip];
-			[[self imageFor:element[@"image"]] drawInRect:[self contentOf:element in:bounds]];
+			[[self posterOf:element width:bounds.size.width] drawInRect:[self contentOf:element in:bounds]];
 		} else {
 			[self drawElement:element in:bounds];
 		}
@@ -1257,7 +1550,11 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	} else if ([type isEqual:@"picture"]) {
 		if (element[@"media"] || width > 0 || !element[@"image"]) return;
 		UIImage *image = [self imageFor:element[@"image"]];
+		CGContextRef context = UIGraphicsGetCurrentContext();
+		CGContextSaveGState(context);
+		[[UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:[self value:@"radius" of:element]] addClip];
 		[image drawInRect:[self contentOf:element in:bounds]];
+		CGContextRestoreGState(context);
 	} else if ([type isEqual:@"pen"]) {
 		CGFloat line = [self value:@"line" of:element];
 		CGRect inner = CGRectInset(bounds, line, line);
@@ -1271,6 +1568,15 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	UIImage *image = [_images objectForKey:data];
 	if (!image && (image = [UIImage imageWithData:data])) [_images setObject:image forKey:data];
 	return image;
+}
+
+// a video's or GIF's poster with the picture effects, width is what it is shown at in points
+- (UIImage *)posterOf:(NSDictionary *)element width:(CGFloat)width {
+	UIImage *image = [self imageFor:element[@"image"]];
+	NSArray *effects = AGAPictureEffects(AGAShownEffects(element));
+	if (!image.CGImage || !effects.count) return image;
+	CIImage *input = [CIImage imageWithCGImage:image.CGImage];
+	return AGARendered(AGAApplyEffects(input, effects, input.extent, input.extent.size.width / MAX(1, width), (uint32_t)[self value:@"color" of:element]), image);
 }
 
 - (UIColor *)color:(NSString *)key of:(NSDictionary *)element fallback:(uint32_t)fallback {
@@ -1354,7 +1660,8 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 			CGContextSetBlendMode(context, kCGBlendModeNormal);
 			CGRect inner = CGRectInset(layer.bounds, layer.spill, layer.spill);
 			// videos and GIFs show their poster
-			if (other[@"media"] && other[@"image"]) [[self imageFor:other[@"image"]] drawInRect:inner];
+			if (layer.processed.image) [layer.processed.image drawInRect:layer.bounds];
+			else if (other[@"media"] && other[@"image"]) [[self posterOf:other width:inner.size.width] drawInRect:inner];
 			else [self drawElement:other in:inner];
 			CGContextEndTransparencyLayer(context);
 			CGContextRestoreGState(context);
@@ -1383,37 +1690,29 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 }
 
 - (void)drawElement:(NSDictionary *)element in:(CGRect)bounds {
-	CGContextRef context = UIGraphicsGetCurrentContext();
-	NSArray<NSString *> *effects = AGAShownEffects(element);
-	CGContextSaveGState(context);
-	NSUInteger layers = 0;
-	// the last one is the outermost, so it opens first
-	for (NSString *effect in effects.reverseObjectEnumerator) {
-		BOOL glow = [effect isEqual:@"Glow"];
-		if (!glow && ![effect isEqual:@"Shadow"]) continue;
-		UIColor *shade = glow ? AGAColor([self value:@"color" of:element]) : [UIColor colorWithWhite:0 alpha:0.6];
-		CGContextSetShadowWithColor(context, glow ? CGSizeZero : CGSizeMake(0, 6), glow ? 18 : 10, shade.CGColor);
-		CGContextBeginTransparencyLayer(context, NULL);
-		layers++;
-	}
-	// videos and GIFs play in their own view, there is nothing here to filter
-	if (!element[@"media"] && AGAHasFilter(effects)) [self drawFiltered:element effects:effects in:bounds];
+	NSArray *effects = AGAPictureEffects(AGAShownEffects(element));
+	// videos and GIFs play in their own view, their frames get the effects there
+	if (effects.count && !element[@"media"]) [self drawFiltered:element effects:effects in:bounds];
 	else [self drawPlain:element in:bounds];
-	while (layers--) CGContextEndTransparencyLayer(context);
-	CGContextRestoreGState(context);
 }
 
-- (void)drawFiltered:(NSDictionary *)element effects:(NSArray<NSString *> *)effects in:(CGRect)bounds {
+- (void)drawFiltered:(NSDictionary *)element effects:(NSArray<NSDictionary *> *)effects in:(CGRect)bounds {
 	CGFloat pad = [self extraOf:element] + ([element[@"type"] isEqual:@"pen"] ? [self value:@"line" of:element] : 0);
 	CGRect area = CGRectInset(bounds, -pad, -pad);
 	if (area.size.width < 1 || area.size.height < 1) return;
 	UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
 	format.opaque = NO;
+	format.scale = MIN(UIScreen.mainScreen.scale, 2048 / MAX(area.size.width, area.size.height));
+	format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
 	UIImage *plain = [[[UIGraphicsImageRenderer alloc] initWithSize:area.size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
 		CGContextTranslateCTM(context.CGContext, -area.origin.x, -area.origin.y);
 		[self drawPlain:element in:bounds];
 	}];
-	[AGAFiltered(plain, effects) drawInRect:area];
+	if (!plain.CGImage) return;
+	CGFloat scale = plain.scale;
+	CGRect box = CGRectMake(pad * scale, pad * scale, bounds.size.width * scale, bounds.size.height * scale);
+	CIImage *output = AGAApplyEffects([CIImage imageWithCGImage:plain.CGImage], effects, box, scale, (uint32_t)[self value:@"color" of:element]);
+	[AGARendered(output, plain) drawInRect:area];
 }
 
 // the element itself, without effects
@@ -1715,8 +2014,9 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 - (NSMutableDictionary *)elementAt:(CGPoint)point {
 	for (NSMutableDictionary *element in _elements.reverseObjectEnumerator) {
 		if ([self flag:@"hidden" of:element] || [self flag:@"locked" of:element] || ![self onAir:element] || [@[@"audio", @"null"] containsObject:element[@"type"]]) continue;
-		UIView *view = [_views objectForKey:element];
-		if (!view || view.hidden || !CGRectContainsPoint(CGRectInset(view.bounds, -8, -8), [self convertPoint:point toView:view])) continue;
+		AGAElementView *view = [_views objectForKey:element];
+		CGFloat grow = view ? MAX(0, view.spill - 24) - 8 : 0;
+		if (!view || view.hidden || !CGRectContainsPoint(CGRectInset(view.bounds, grow, grow), [self convertPoint:point toView:view])) continue;
 		NSDictionary *mask = [self maskOf:element];
 		UIView *base = mask ? [_views objectForKey:mask] : nil;
 		if (base && !CGRectContainsPoint(CGRectInset(base.bounds, -8, -8), [self convertPoint:point toView:base])) continue;

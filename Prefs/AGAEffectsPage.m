@@ -172,33 +172,56 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 
 #pragma mark - Effect list
 
+#define AGA_ROW 48
+#define AGA_GAP 8
+
 @implementation AGAEffectList {
 	NSMutableArray<NSDictionary *> *_effects;
 	NSMutableArray<UIView *> *_rows;
-	void (^_changed)(NSArray<NSDictionary *> *);
+	void (^_changed)(NSArray<NSDictionary *> *, BOOL, NSString *);
+	void (^_opened)(NSInteger);
+	NSInteger _open;
 	CGFloat _from;
 }
 
-- (instancetype)initWithFrame:(CGRect)frame effects:(NSArray<NSDictionary *> *)effects changed:(void (^)(NSArray<NSDictionary *> *))changed {
+- (instancetype)initWithFrame:(CGRect)frame effects:(NSArray<NSDictionary *> *)effects open:(NSInteger)open
+		changed:(void (^)(NSArray<NSDictionary *> *, BOOL, NSString *))changed opened:(void (^)(NSInteger))opened {
 	if (!(self = [super initWithFrame:frame])) return nil;
 	_effects = [effects mutableCopy];
 	_rows = [NSMutableArray array];
 	_changed = changed;
-	CGFloat width = frame.size.width;
+	_opened = opened;
+	_open = open < (NSInteger)effects.count ? open : -1;
+	// or a slider only follows after a moment
+	self.delaysContentTouches = NO;
+	[self reload];
+	[self reveal];
+	return self;
+}
+
+- (void)reload {
+	for (UIView *row in _rows) [row removeFromSuperview];
+	[_rows removeAllObjects];
+	CGFloat width = self.bounds.size.width, y = 0;
 	__weak __typeof__(self) weakSelf = self;
-	for (NSUInteger i = 0; i < effects.count; i++) {
-		NSDictionary *effect = effects[i];
-		BOOL hidden = [effect[@"hidden"] boolValue];
-		UIView *row = [[UIView alloc] initWithFrame:CGRectMake(0, i * 56, width, 48)];
+	for (NSUInteger i = 0; i < _effects.count; i++) {
+		NSDictionary *effect = _effects[i];
+		BOOL hidden = [effect[@"hidden"] boolValue], open = (NSInteger)i == _open;
+		UIView *row = [[UIView alloc] initWithFrame:CGRectMake(0, y, width, AGA_ROW)];
 		row.backgroundColor = AGAColor(AGA_TILE);
 		row.layer.cornerRadius = 12;
+		row.clipsToBounds = YES;
 		[self addSubview:row];
 		[_rows addObject:row];
 
+		UIButton *header = AGAButton(row, CGRectMake(0, 0, width - 96, AGA_ROW), nil, nil, ^(UIButton *sender) { [weakSelf expand:i]; });
+		header.accessibilityLabel = effect[@"name"];
+		header.accessibilityValue = open ? @"expanded" : @"collapsed";
 		UIImageView *chevron = [[UIImageView alloc] initWithImage:AGADesignIcon(@"expand", 14, UIColor.whiteColor, 2)];
 		chevron.center = CGPointMake(21, 24);
-		[row addSubview:chevron];
-		UILabel *name = AGAText(row, CGRectMake(38, 0, width - 132, 48), effect[@"name"], 14, UIColor.whiteColor);
+		if (open) chevron.transform = CGAffineTransformMakeRotation(M_PI_2);
+		[header addSubview:chevron];
+		UILabel *name = AGAText(header, CGRectMake(38, 0, width - 134, AGA_ROW), effect[@"name"], 14, UIColor.whiteColor);
 		name.textAlignment = NSTextAlignmentLeft;
 		name.numberOfLines = 1;
 		name.alpha = chevron.alpha = hidden ? 0.4 : 1;
@@ -214,17 +237,139 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 		[handle addGestureRecognizer:drag];
 		// the handle moves its row, everywhere else scrolls
 		[self.panGestureRecognizer requireGestureRecognizerToFail:drag];
+
+		if (open) row.frame = CGRectMake(0, y, width, [self settings:i in:row]);
+		y += row.bounds.size.height + AGA_GAP;
 	}
-	// room for the add button
-	self.contentSize = CGSizeMake(width, effects.count * 56 + 80);
-	return self;
+	// a little room below the last one
+	self.contentSize = CGSizeMake(width, y + 16);
+}
+
+- (void)reveal {
+	if (_open < 0) return;
+	UIView *row = _rows[_open];
+	CGFloat y = MIN(row.frame.origin.y, MAX(0, self.contentSize.height - self.bounds.size.height));
+	if (row.frame.origin.y < self.contentOffset.y || CGRectGetMaxY(row.frame) > self.contentOffset.y + self.bounds.size.height) self.contentOffset = CGPointMake(0, y);
+}
+
+// the open row's controls, returns how tall the row has to be
+- (CGFloat)settings:(NSUInteger)index in:(UIView *)row {
+	NSDictionary *effect = _effects[index];
+	NSString *effectName = effect[@"name"];
+	CGFloat width = row.bounds.size.width, y = AGA_ROW;
+	__weak __typeof__(self) weakSelf = self;
+	for (AGAParam *param in AGAEffectParams(effectName)) {
+		NSString *key = param.key;
+		UILabel *label = AGAText(row, CGRectMake(14, y, width - 120, 20), param.label, 12, AGAColor(AGA_MUTED));
+		label.textAlignment = NSTextAlignmentLeft;
+		if (param.kind == AGAParamNumber) {
+			double now = AGAEffectValue(effect, key);
+			UILabel *value = AGAText(row, CGRectMake(width - 104, y, 90, 20), [NSString stringWithFormat:param.format, now], 12, UIColor.whiteColor);
+			value.textAlignment = NSTextAlignmentRight;
+			UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(14, y + 20, width - 28, 32)];
+			slider.minimumValue = param.min;
+			slider.maximumValue = param.max;
+			slider.value = now;
+			slider.accessibilityLabel = param.label;
+			NSString *format = param.format;
+			double step = param.step;
+			__weak UILabel *weakValue = value;
+			[slider addAction:[UIAction actionWithHandler:^(UIAction *action) {
+				UISlider *moved = (UISlider *)action.sender;
+				double chosen = round(moved.value / step) * step;
+				weakValue.text = [NSString stringWithFormat:format, chosen];
+				// VoiceOver changes the value without a touch to end
+				[weakSelf set:key value:@(chosen) at:index commit:!moved.tracking];
+			}] forControlEvents:UIControlEventValueChanged];
+			[slider addAction:[UIAction actionWithHandler:^(UIAction *action) {
+				[weakSelf commit:index];
+			}] forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+			[row addSubview:slider];
+			y += 56;
+		} else if (param.kind == AGAParamChoice) {
+			UISegmentedControl *choice = [[UISegmentedControl alloc] initWithItems:param.choices];
+			choice.frame = CGRectMake(14, y + 22, width - 28, 32);
+			choice.selectedSegmentIndex = AGAEffectValue(effect, key);
+			[choice addAction:[UIAction actionWithHandler:^(UIAction *action) {
+				[weakSelf set:key value:@(((UISegmentedControl *)action.sender).selectedSegmentIndex) at:index commit:YES];
+			}] forControlEvents:UIControlEventValueChanged];
+			[row addSubview:choice];
+			y += 62;
+		} else {
+			NSNumber *now = effect[key] ?: param.fallback;
+			NSMutableArray *colors = [NSMutableArray arrayWithArray:@[@0xffffff, @0x000000, @0xff3b30, @0xff9500, @0xffcc00, @0x00ff00, @0x007aff, @0xaf52de]];
+			// no colour of its own: it follows the element
+			if (!param.fallback) [colors insertObject:NSNull.null atIndex:0];
+			CGFloat apart = (width - 28 - 30) / MAX(1, (NSInteger)colors.count - 1);
+			for (NSUInteger c = 0; c < colors.count; c++) {
+				NSNumber *color = colors[c] == NSNull.null ? nil : colors[c];
+				UIButton *swatch = AGAButton(row, CGRectMake(14 + c * apart, y + 22, 30, 30), color ? nil : @"A", nil, ^(UIButton *sender) {
+					[weakSelf set:key value:color at:index commit:YES];
+					[weakSelf reload];
+				});
+				if (color) swatch.backgroundColor = AGAColor(color.unsignedIntValue);
+				swatch.layer.cornerRadius = 15;
+				BOOL chosen = color ? [color isEqual:now] : !now;
+				swatch.layer.borderWidth = chosen ? 3 : 1;
+				swatch.layer.borderColor = (chosen ? AGAColor(AGA_PLAYHEAD) : [UIColor colorWithWhite:1 alpha:0.3]).CGColor;
+				swatch.accessibilityLabel = color ? [NSString stringWithFormat:@"#%06x", color.unsignedIntValue] : @"Element color";
+			}
+			y += 62;
+		}
+	}
+	CGFloat half = (width - 36) / 2;
+	UIButton *reset = AGAButton(row, CGRectMake(14, y + 4, half, 36), @"Reset", nil, ^(UIButton *sender) { [weakSelf reset:index]; });
+	UIButton *remove = AGAButton(row, CGRectMake(22 + half, y + 4, half, 36), @"Remove", nil, ^(UIButton *sender) { [weakSelf remove:index]; });
+	for (UIButton *button in @[reset, remove]) {
+		button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+		button.layer.cornerRadius = 8;
+	}
+	[remove setTitleColor:AGAColor(AGA_PLAYHEAD) forState:UIControlStateNormal];
+	return y + 52;
+}
+
+- (void)expand:(NSUInteger)index {
+	_open = (NSInteger)index == _open ? -1 : (NSInteger)index;
+	_opened(_open);
+	[self reload];
+	[self reveal];
+}
+
+// value nil goes back to the default
+- (void)set:(NSString *)key value:(NSNumber *)value at:(NSUInteger)index commit:(BOOL)commit {
+	NSMutableDictionary *effect = [_effects[index] mutableCopy];
+	effect[key] = value;
+	_effects[index] = [effect copy];
+	_changed(_effects, commit, effect[@"name"]);
+}
+
+- (void)commit:(NSUInteger)index {
+	_changed(_effects, YES, _effects[index][@"name"]);
+}
+
+- (void)reset:(NSUInteger)index {
+	NSMutableDictionary *effect = [AGANewEffect(_effects[index][@"name"]) mutableCopy];
+	effect[@"hidden"] = _effects[index][@"hidden"];
+	_effects[index] = [effect copy];
+	[self commit:index];
+	[self reload];
+}
+
+- (void)remove:(NSUInteger)index {
+	NSString *name = _effects[index][@"name"];
+	[_effects removeObjectAtIndex:index];
+	_open = -1;
+	_opened(_open);
+	_changed(_effects, YES, name);
+	[self reload];
 }
 
 - (void)toggle:(NSUInteger)index {
 	NSMutableDictionary *effect = [_effects[index] mutableCopy];
 	effect[@"hidden"] = [effect[@"hidden"] boolValue] ? nil : @YES;
 	_effects[index] = [effect copy];
-	_changed(_effects);
+	[self commit:index];
+	[self reload];
 }
 
 - (void)dragged:(UIPanGestureRecognizer *)drag {
@@ -236,23 +381,37 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 		[self bringSubviewToFront:row];
 	}
 	CGFloat y = _from + [drag translationInView:self].y;
-	NSInteger to = MIN((NSInteger)_rows.count - 1, MAX(0, (NSInteger)round((y - 24) / 56)));
 	row.center = CGPointMake(row.center.x, y);
-	if (to != (NSInteger)from) {
+	// rows differ in height when one is open, so count the ones whose middle is above
+	NSUInteger to = 0;
+	CGFloat top = 0;
+	for (UIView *other in _rows) {
+		if (other == row) continue;
+		if (y > top + other.bounds.size.height / 2) to++;
+		top += other.bounds.size.height + AGA_GAP;
+	}
+	if (to != from) {
+		UIView *openRow = _open < 0 ? nil : _rows[_open];
 		NSDictionary *effect = _effects[from];
 		[_effects removeObjectAtIndex:from];
 		[_effects insertObject:effect atIndex:to];
 		[_rows removeObjectAtIndex:from];
 		[_rows insertObject:row atIndex:to];
+		if (openRow) _open = [_rows indexOfObjectIdenticalTo:openRow];
 	}
 	BOOL done = drag.state == UIGestureRecognizerStateEnded || drag.state == UIGestureRecognizerStateCancelled;
 	[UIView animateWithDuration:0.15 animations:^{
-		for (NSUInteger i = 0; i < self->_rows.count; i++) {
-			UIView *other = self->_rows[i];
-			if (other != row || done) other.center = CGPointMake(other.center.x, i * 56 + 24);
+		CGFloat next = 0;
+		for (UIView *other in self->_rows) {
+			if (other != row || done) other.center = CGPointMake(other.center.x, next + other.bounds.size.height / 2);
+			next += other.bounds.size.height + AGA_GAP;
 		}
 	} completion:^(BOOL finished) {
-		if (done) self->_changed(self->_effects);
+		if (!done) return;
+		// the buttons must learn their new places
+		self->_opened(self->_open);
+		[self commit:to];
+		[self reload];
 	}];
 }
 
@@ -265,14 +424,17 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 	UIView *_browse, *_search, *_empty;
 	UIScrollView *_list, *_results;
 	UITextField *_field;
+	BOOL _sound, _picture;
 	NSMutableSet<NSString *> *_open;
 	CGSize _size;
 }
 
-- (instancetype)initWithPicked:(void (^)(NSString *))picked {
+- (instancetype)initWithSound:(BOOL)sound picture:(BOOL)picture picked:(void (^)(NSString *))picked {
 	if ((self = [super init])) {
 		_picked = picked;
-		_open = [NSMutableSet setWithObject:@"Video Effects"];
+		_sound = sound;
+		_picture = picture;
+		_open = [NSMutableSet setWithObject:picture ? @"Video Effects" : @"Audio Effects"];
 		// over, so the editor underneath stays as it is
 		self.modalPresentationStyle = UIModalPresentationOverFullScreen;
 		self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -375,12 +537,18 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 	[self dismissViewControllerAnimated:YES completion:nil];
 }
 
+// sound effects need something with sound, the rest something to see
+- (BOOL)fits:(NSString *)name {
+	return AGAIsSoundEffect(name) ? _sound : _picture;
+}
+
 - (void)showCategories {
 	for (UIView *view in _list.subviews) [view removeFromSuperview];
 	__weak __typeof__(self) weakSelf = self;
 	CGFloat width = _list.bounds.size.width, y = 0;
 	for (NSArray *category in AGACatalog()) {
 		NSString *title = category[0];
+		if (![self fits:[category[1] firstObject]]) continue;
 		BOOL open = [_open containsObject:title];
 		UIButton *header = AGAButton(_list, CGRectMake(0, y, width, 48), nil, nil, ^(UIButton *sender) {
 			__typeof__(self) me = weakSelf;
@@ -423,7 +591,7 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 	CGFloat side = floor((_results.bounds.size.width - 70) / 4);
 	NSUInteger count = 0;
 	for (NSString *name in query.length ? AGAAllEffects() : @[]) {
-		if (![name localizedCaseInsensitiveContainsString:query]) continue;
+		if (![self fits:name] || ![name localizedCaseInsensitiveContainsString:query]) continue;
 		CGRect frame = CGRectMake(20 + (count % 4) * (side + 10), (count / 4) * (side + 42), side, side + 32);
 		UIButton *tile = AGAButton(_results, frame, nil, nil, ^(UIButton *sender) { [weakSelf pick:name]; });
 		tile.accessibilityLabel = name;

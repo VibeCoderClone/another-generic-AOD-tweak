@@ -4,8 +4,8 @@ include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = AGAODPrefs
 
-AGAODPrefs_FILES = AGAShared.m AGARootController.m AGACanvas.m AGAGroups.m AGAThemeController.m AGAThemeList.m AGALog.m AGAInspector.m AGALua.c AGAScript.m AGAScriptPage.m AGACredits.m AGAControls.m AGAPanel.m AGATimeline.m AGAGraphPage.m AGAEffects.m AGAEffectsPage.m
-AGAODPrefs_FRAMEWORKS = UIKit PhotosUI AVFoundation CoreMedia ImageIO QuartzCore UniformTypeIdentifiers CoreImage
+AGAODPrefs_FILES = AGAShared.m AGARootController.m AGACanvas.m AGAGroups.m AGAThemeController.m AGAThemeList.m AGALog.m AGAInspector.m AGALua.c AGAScript.m AGAScriptPage.m AGACredits.m AGAControls.m AGAPanel.m AGATimeline.m AGAGraphPage.m AGAEffects.m AGAAudioFX.m AGAEffectsPage.m
+AGAODPrefs_FRAMEWORKS = UIKit PhotosUI AVFoundation CoreMedia ImageIO QuartzCore UniformTypeIdentifiers CoreImage CoreVideo MediaToolbox
 AGAODPrefs_PRIVATE_FRAMEWORKS = Preferences
 AGAODPrefs_INSTALL_PATH = /Library/PreferenceBundles
 AGAODPrefs_CFLAGS = -fobjc-arc -I../vendor/luajit/include
