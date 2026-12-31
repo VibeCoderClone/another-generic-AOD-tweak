@@ -1,5 +1,6 @@
 #import "AGACredits.h"
 #import "AGADesignIcons.h"
+#import "Trophies/AGATrophyLucide.h"
 
 // Every library shipped in the package: name, licence, text file in Resources. Add new ones here
 static NSArray<NSArray<NSString *> *> *AGALibraries(void) {
@@ -47,10 +48,11 @@ static NSString *AGALicenseText(NSString *file) {
 #define AGA_STAND @"M 7 5 L 4 5 C 4 8 5 10 7.5 10.5 M 17 5 L 20 5 C 20 8 19 10 16.5 10.5 M 12 14 L 12 18 M 9 21 L 10 18 L 14 18 L 15 21 M 7 21 L 17 21 "
 
 // name, icon file in Resources, what it is thanked for, trophy color, trophy path on a 24x24 grid
+// (an empty path: that trophy has its own file in Trophies)
 static NSArray<NSArray *> *AGAThanks(void) {
 	return @[
 		@[@"Lucide", @"thanks-lucide", @"For every crisp little icon in this tweak", @0xf2b35b,
-			AGA_CUP AGA_STAND @"M 12 5 C 12.4 7.1 12.9 7.6 15 8 C 12.9 8.4 12.4 8.9 12 11 C 11.6 8.9 11.1 8.4 9 8 C 11.1 7.6 11.6 7.1 12 5 Z"],
+			@""],
 		@[@"LuaJIT", @"thanks-luajit", @"For running your scripts blazingly fast", @0x6f9ceb,
 			AGA_CUP AGA_STAND @"M 13 4.5 L 9.5 9 L 12 9 L 11 12.5 L 14.5 7.5 L 12 7.5 Z"],
 		@[@"Alight Motion", @"thanks-alightmotion", @"For the timeline and keyframe ideas I happily \u201cborrowed\u201d", @0x5fc48a,
@@ -101,15 +103,21 @@ static UIImage *AGAThanksIcon(NSString *file, CGFloat side) {
 	header.spacing = 12;
 	header.alignment = UIStackViewAlignmentCenter;
 
-	UIImage *cup = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(200, 200)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
-		CGContextScaleCTM(context.CGContext, 200.0 / 24, 200.0 / 24);
-		UIBezierPath *path = AGAParsePath(self.entry[4]);
-		path.lineWidth = 1;
-		path.lineCapStyle = kCGLineCapRound;
-		path.lineJoinStyle = kCGLineJoinRound;
-		[AGAColor([self.entry[3] unsignedIntValue]) setStroke];
-		[path stroke];
-	}];
+	UIColor *color = AGAColor([self.entry[3] unsignedIntValue]);
+	UIImage *cup;
+	if ([self.entry[0] isEqualToString:@"Lucide"]) {
+		cup = AGATrophyLucide(200, color);
+	} else {
+		cup = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(200, 200)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+			CGContextScaleCTM(context.CGContext, 200.0 / 24, 200.0 / 24);
+			UIBezierPath *path = AGAParsePath(self.entry[4]);
+			path.lineWidth = 1;
+			path.lineCapStyle = kCGLineCapRound;
+			path.lineJoinStyle = kCGLineJoinRound;
+			[color setStroke];
+			[path stroke];
+		}];
+	}
 	UIImageView *trophy = [[UIImageView alloc] initWithImage:cup];
 
 	UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[header, trophy, [self label:self.entry[2] size:18]]];
