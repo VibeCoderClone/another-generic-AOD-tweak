@@ -241,8 +241,8 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 		if (open) row.frame = CGRectMake(0, y, width, [self settings:i in:row]);
 		y += row.bounds.size.height + AGA_GAP;
 	}
-	// a little room below the last one
-	self.contentSize = CGSizeMake(width, y + 16);
+	// room to scroll the last one clear of the plus button
+	self.contentSize = CGSizeMake(width, y + 68);
 }
 
 - (void)reveal {
@@ -435,9 +435,13 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 		_sound = sound;
 		_picture = picture;
 		_open = [NSMutableSet setWithObject:picture ? @"Video Effects" : @"Audio Effects"];
-		// over, so the editor underneath stays as it is
-		self.modalPresentationStyle = UIModalPresentationOverFullScreen;
+		// a drawer that slides up, half the screen at first, drag it for all of it
+		self.modalPresentationStyle = UIModalPresentationPageSheet;
 		self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+		UISheetPresentationController *sheet = self.sheetPresentationController;
+		sheet.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
+		sheet.prefersGrabberVisible = YES;
+		sheet.preferredCornerRadius = 32;
 	}
 	return self;
 }
@@ -449,8 +453,9 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 
 - (void)viewDidLayoutSubviews {
 	[super viewDidLayoutSubviews];
-	// the keyboard lays out again, only a new size is worth rebuilding for
-	if (CGSizeEqualToSize(_size, self.view.bounds.size)) return;
+	// dragging the drawer only changes the height, which the autoresizing follows.
+	// Rebuilding then would lose the scroll position and the keyboard
+	if (_size.width == self.view.bounds.size.width) return;
 	_size = self.view.bounds.size;
 	[self build];
 }
@@ -474,6 +479,7 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 
 	_browse = [[UIView alloc] initWithFrame:column];
 	_search = [[UIView alloc] initWithFrame:column];
+	_browse.autoresizingMask = _search.autoresizingMask = UIViewAutoresizingFlexibleHeight;
 	[self.view addSubview:_browse];
 	[self.view addSubview:_search];
 
@@ -481,6 +487,7 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 	AGAText(_browse, CGRectMake(64, top, width - 128, 44), @"Add Effect", 17, UIColor.whiteColor);
 	[self icon:@"search" label:@"Search" frame:CGRectMake(width - 56, top, 44, 44) parent:_browse tap:^{ [weakSelf searching:YES]; }];
 	_list = [[UIScrollView alloc] initWithFrame:CGRectMake(0, top + 56, width, height - top - 56)];
+	_list.autoresizingMask = UIViewAutoresizingFlexibleHeight;
 	[_browse addSubview:_list];
 
 	[self icon:@"left" label:@"Back" frame:CGRectMake(12, top, 44, 44) parent:_search tap:^{ [weakSelf searching:NO]; }];
@@ -506,10 +513,11 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 	[box addSubview:_field];
 	_results = [[UIScrollView alloc] initWithFrame:CGRectMake(0, top + 72, width, height - top - 72)];
 	_results.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+	_results.autoresizingMask = UIViewAutoresizingFlexibleHeight;
 	[_search addSubview:_results];
 
-	// about where the design has it on a 844 tall screen
-	_empty = [[UIView alloc] initWithFrame:CGRectMake(0, height * 368 / 844, width, 110)];
+	// high enough to show in the half open drawer
+	_empty = [[UIView alloc] initWithFrame:CGRectMake(0, top + 120, width, 110)];
 	_empty.userInteractionEnabled = NO;
 	[_search addSubview:_empty];
 	UIImageView *broken = [[UIImageView alloc] initWithImage:AGADesignIcon(@"search-broken", 72, AGAColor(AGA_MUTED), 1.5)];
@@ -527,6 +535,9 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 - (void)searching:(BOOL)on {
 	_browse.hidden = on;
 	_search.hidden = !on;
+	// all the way up, the keyboard needs the room
+	UISheetPresentationController *sheet = self.sheetPresentationController;
+	if (on) [sheet animateChanges:^{ sheet.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge; }];
 	if (on) [_field becomeFirstResponder];
 	else [_field resignFirstResponder];
 }

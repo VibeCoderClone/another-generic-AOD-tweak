@@ -553,8 +553,8 @@
 	} else {
 		AGAText(_page, CGRectMake(0, 190, 390, 20), @"No active effect", 15, AGAColor(AGA_MUTED));
 	}
-	// up by "back", or it would cover the open settings
-	[self round:CGRectMake(244, 16, 44, 44) icon:@"plus" on:NO tap:^{
+	// floats over the list, bottom right
+	[self round:CGRectMake(330, 340, 44, 44) icon:@"plus" on:YES tap:^{
 		__typeof__(self) me = weakSelf;
 		if (!me || !element) return;
 		BOOL sound = [element[@"type"] isEqual:@"audio"] || [element[@"kind"] isEqual:@"video"];

@@ -1,6 +1,6 @@
 #import <UIKit/UIKit.h>
 
-// The full screen "Add Effect" browser and its search
+// The "Add Effect" drawer and its search
 @interface AGAEffectsPage : UIViewController
 // sound and picture say which kinds of effect the element can use
 - (instancetype)initWithSound:(BOOL)sound picture:(BOOL)picture picked:(void (^)(NSString *name))picked;
