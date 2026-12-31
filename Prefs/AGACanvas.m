@@ -161,6 +161,13 @@ static UIImage *AGAGif(NSString *path) {
 	return animated;
 }
 
+// the frame a GIF shows this many seconds in
+static UIImage *AGAGifFrame(UIImage *gif, double at) {
+	NSUInteger count = gif.images.count;
+	if (!count || gif.duration <= 0) return gif;
+	return gif.images[MIN((NSUInteger)(fmod(at, gif.duration) / gif.duration * count), count - 1)];
+}
+
 @interface AGAVideoView : UIView
 @property (nonatomic, strong) AVQueuePlayer *player;
 @property (nonatomic, strong) AVPlayerLooper *looper;
@@ -199,6 +206,8 @@ static UIImage *AGAGif(NSString *path) {
 @property (nonatomic, strong) NSMutableDictionary *element;
 @property (nonatomic, weak) AGACanvas *canvas;
 @property (nonatomic, strong) UIView *media;
+// a GIF's frames, kept because the editor shows one still frame at a time
+@property (nonatomic, strong) UIImage *animation;
 // everything the element shows, Wipe and Iris cut this
 @property (nonatomic, strong, readonly) UIView *stage;
 @property (nonatomic, strong, readonly) AGAContentView *content;
@@ -739,7 +748,9 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 		double at = MAX(0, _time - [element[@"start"] doubleValue]) * [self value:@"speed" of:element] / 100;
 		// the length is unknown until the file has loaded
 		if (length > 0) at = fmod(at, length);
-		[player seekToTime:CMTimeMakeWithSeconds(at, 600)];
+		// exact while stopped, so the frame matches the playhead
+		if (_playing) [player seekToTime:CMTimeMakeWithSeconds(at, 600)];
+		else [player seekToTime:CMTimeMakeWithSeconds(at, 600) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
 	}
 }
 
@@ -1128,6 +1139,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	}
 	view.media = [@[@"video", @"audio"] containsObject:element[@"kind"] ?: @""] ? [[AGAVideoView alloc] initWithPath:path] : [[UIImageView alloc] initWithImage:AGAGif(path)];
 	if ([view.media isKindOfClass:AGAVideoView.class]) ((AGAVideoView *)view.media).player.muted = !_sound;
+	if ([view.media isKindOfClass:UIImageView.class]) view.animation = ((UIImageView *)view.media).image;
 	[view.frameBox addSubview:view.media];
 }
 
@@ -1411,11 +1423,11 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 		view.frameImage = [frame imageByApplyingCGOrientation:video.upright];
 		return YES;
 	}
-	UIImage *gif = ((UIImageView *)view.media).image;
+	UIImage *gif = view.animation;
 	NSArray<UIImage *> *frames = gif.images ?: (gif ? @[gif] : @[]);
 	if (!frames.count) return NO;
 	double speed = [self value:@"speed" of:view.element] / 100;
-	NSUInteger index = gif.duration > 0 ? (NSUInteger)(fmod(CACurrentMediaTime() * speed, gif.duration) / gif.duration * frames.count) : 0;
+	NSUInteger index = gif.duration > 0 ? (NSUInteger)(fmod((_onAOD ? CACurrentMediaTime() : MAX(0, _time - [view.element[@"start"] doubleValue])) * speed, gif.duration) / gif.duration * frames.count) : 0;
 	index = MIN(index, frames.count - 1);
 	if (view.frameImage && index == view.frameIndex) return NO;
 	view.frameIndex = index;
@@ -1518,12 +1530,19 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 		}
 		player.volume = [self value:@"volume" of:element] / 100 * share;
 		// a blanked AOD hides the canvas, and redraws must not restart its videos
-		BOOL silent = view.hidden || self.hidden || ([element[@"kind"] isEqual:@"audio"] && !_playing);
+		// in the editor nothing runs until play is pressed, on the AOD only sound waits for it
+		BOOL silent = view.hidden || self.hidden || (!_playing && (!_onAOD || [element[@"kind"] isEqual:@"audio"]));
 		float rate = silent ? 0 : [self value:@"speed" of:element] / 100;
 		if (player.rate != rate) player.rate = rate;
 	} else if (view.media) {
 		UIImageView *gif = (UIImageView *)view.media;
-		gif.layer.speed = [self value:@"speed" of:element] / 100;
+		double speed = [self value:@"speed" of:element] / 100;
+		if (_onAOD) {
+			gif.layer.speed = speed;
+		} else {
+			UIImage *frame = AGAGifFrame(view.animation, MAX(0, _time - [element[@"start"] doubleValue]) * speed);
+			if (gif.image != frame) gif.image = frame;
+		}
 	}
 	[self mask:view with:base];
 	[self redraw:view];

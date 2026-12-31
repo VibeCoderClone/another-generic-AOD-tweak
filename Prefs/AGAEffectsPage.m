@@ -1,6 +1,7 @@
 #import "AGAEffectsPage.h"
 #import "AGAEffects.h"
 #import "AGAControls.h"
+#import "AGAShared.h"
 #import "AGADesignIcons.h"
 
 static NSArray<NSArray *> *AGACatalog(void) {
@@ -318,23 +319,15 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 			y += 62;
 		} else {
 			NSNumber *now = effect[key] ?: param.fallback;
-			NSMutableArray *colors = [NSMutableArray arrayWithArray:@[@0xffffff, @0x000000, @0xff3b30, @0xff9500, @0xffcc00, @0x00ff00, @0x007aff, @0xaf52de]];
-			// no colour of its own: it follows the element
-			if (!param.fallback) [colors insertObject:NSNull.null atIndex:0];
-			CGFloat apart = (width - 28 - 30) / MAX(1, (NSInteger)colors.count - 1);
-			for (NSUInteger c = 0; c < colors.count; c++) {
-				NSNumber *color = colors[c] == NSNull.null ? nil : colors[c];
-				UIButton *swatch = AGAButton(row, CGRectMake(14 + c * apart, y + 22, 30, 30), color ? nil : @"A", nil, ^(UIButton *sender) {
-					[weakSelf set:key value:color at:index commit:YES];
-					[weakSelf reload];
-				});
-				if (color) swatch.backgroundColor = AGAColor(color.unsignedIntValue);
-				swatch.layer.cornerRadius = 15;
-				BOOL chosen = color ? [color isEqual:now] : !now;
-				swatch.layer.borderWidth = chosen ? 3 : 1;
-				swatch.layer.borderColor = (chosen ? AGAColor(AGA_PLAYHEAD) : [UIColor colorWithWhite:1 alpha:0.3]).CGColor;
-				swatch.accessibilityLabel = color ? [NSString stringWithFormat:@"#%06x", color.unsignedIntValue] : @"Element color";
-			}
+			// one chip, the picker opens over it
+			UIButton *chip = AGAButton(row, CGRectMake(14, y + 22, width - 28, 34), now ? nil : @"Element color", nil, ^(UIButton *sender) {
+				[weakSelf pickColor:key at:index from:sender];
+			});
+			chip.backgroundColor = now ? AGAColor(now.unsignedIntValue) : [UIColor colorWithWhite:1 alpha:0.12];
+			chip.layer.cornerRadius = 10;
+			chip.layer.borderWidth = 1;
+			chip.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.3].CGColor;
+			chip.accessibilityLabel = now ? [NSString stringWithFormat:@"%@ #%06x", param.label, now.unsignedIntValue] : @"Element color";
 			y += 62;
 		}
 	}
@@ -347,6 +340,83 @@ static UIImage *AGAThumb(NSString *name, CGFloat side, CGFloat sun) {
 	}
 	[remove setTitleColor:AGAColor(AGA_PLAYHEAD) forState:UIControlStateNormal];
 	return y + 52;
+}
+
+// the colour wheel and recent swatches of Color & Fill, as a popup
+- (void)pickColor:(NSString *)key at:(NSUInteger)index from:(UIButton *)chip {
+	UIResponder *responder = self;
+	while (responder && ![responder isKindOfClass:UIViewController.class]) responder = responder.nextResponder;
+	UIViewController *host = (UIViewController *)responder;
+	while (host.presentedViewController) host = host.presentedViewController;
+	if (!host) return;
+
+	AGAParam *param = nil;
+	for (AGAParam *other in AGAEffectParams(_effects[index][@"name"])) {
+		if ([other.key isEqual:key]) param = other;
+	}
+	NSNumber *now = _effects[index][key] ?: param.fallback;
+	UIViewController *popup = [UIViewController new];
+	popup.view.backgroundColor = AGAColor(AGA_PANEL);
+	popup.preferredContentSize = CGSizeMake(300, param.fallback ? 340 : 388);
+	UIView *page = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, popup.preferredContentSize.height)];
+	[popup.view addSubview:page];
+
+	// strong on purpose: the list has to outlive a panel rebuild while the popup is up
+	AGAEffectList *list = self;
+	__weak UIViewController *weakPopup = popup;
+	void (^show)(NSNumber *) = ^(NSNumber *color) {
+		chip.backgroundColor = color ? AGAColor(color.unsignedIntValue) : [UIColor colorWithWhite:1 alpha:0.12];
+		[chip setTitle:color ? nil : @"Element color" forState:UIControlStateNormal];
+	};
+	void (^choose)(NSNumber *) = ^(NSNumber *color) {
+		[list set:key value:color at:index commit:YES];
+		show(color);
+		[weakPopup dismissViewControllerAnimated:YES completion:nil];
+	};
+	NSArray *swatches = AGAGet(@"swatches", @[@0xffffff, @0x000000, @0xff3b30, @0xff9500, @0xffcc00, @0x34c759, @0x007aff, @0xaf52de]);
+
+	AGAWheel *wheel = [[AGAWheel alloc] initWithFrame:CGRectMake(25, 16, 250, 250)];
+	wheel.rgb = now ? now.unsignedIntValue : 0xffffff;
+	wheel.picked = ^(uint32_t rgb) {
+		[list set:key value:@(rgb) at:index commit:NO];
+		show(@(rgb));
+	};
+	__weak AGAWheel *weakWheel = wheel;
+	wheel.ended = ^{
+		[list commit:index];
+		NSMutableArray *recent = [AGAGet(@"swatches", swatches) mutableCopy];
+		[recent removeObject:@(weakWheel.rgb)];
+		[recent insertObject:@(weakWheel.rgb) atIndex:0];
+		while (recent.count > 8) [recent removeLastObject];
+		AGASet(@"swatches", recent);
+	};
+	[page addSubview:wheel];
+
+	for (NSUInteger i = 0; i < swatches.count && i < 8; i++) {
+		NSNumber *color = swatches[i];
+		UIButton *button = AGAButton(page, CGRectMake(10 + i * 36, 286, 28, 28), nil, nil, ^(UIButton *sender) { choose(color); });
+		button.backgroundColor = AGAColor(color.unsignedIntValue);
+		button.layer.cornerRadius = 14;
+		button.layer.borderWidth = 2;
+		button.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.25].CGColor;
+		button.accessibilityLabel = [NSString stringWithFormat:@"#%06x", color.unsignedIntValue];
+	}
+	if (!param.fallback) {
+		UIButton *follow = AGAButton(page, CGRectMake(16, 334, 268, 36), @"Use element color", nil, ^(UIButton *sender) { choose(nil); });
+		follow.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+		follow.layer.cornerRadius = 8;
+	}
+
+	popup.modalPresentationStyle = UIModalPresentationPopover;
+	popup.popoverPresentationController.sourceView = chip;
+	popup.popoverPresentationController.sourceRect = chip.bounds;
+	popup.popoverPresentationController.delegate = (id<UIPopoverPresentationControllerDelegate>)self;
+	[host presentViewController:popup animated:YES completion:nil];
+}
+
+// a real popup on iPhone too, not a full sheet
+- (UIModalPresentationStyle)adaptivePresentationStyleForPresentationController:(UIPresentationController *)controller traitCollection:(UITraitCollection *)traits {
+	return UIModalPresentationNone;
 }
 
 - (void)expand:(NSUInteger)index {

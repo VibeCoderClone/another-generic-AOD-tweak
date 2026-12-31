@@ -243,7 +243,7 @@ static CGFloat AGAEdge(UIView *clip) {
 		[_graph setImage:[AGADesignIcon(@"graph", 22, UIColor.blackColor, 2) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
 		[_graph addTarget:self action:@selector(openGraph) forControlEvents:UIControlEventTouchUpInside];
 		[self addSubview:_graph];
-		_clock = AGAText(self, CGRectMake(16, 20, 120, 20), @"00:00", 13, AGAInk());
+		_clock = AGAText(self, CGRectMake(8, 55, 92, 20), @"00:00", 12, AGAInk());
 		_clock.textAlignment = NSTextAlignmentLeft;
 		_head = [UIView new];
 		_dot = [UIView new];
@@ -533,7 +533,10 @@ static CGFloat AGAEdge(UIView *clip) {
 	CGFloat step = _second / 3;
 	if (step < 8) step *= 3;
 	[[AGAInk() colorWithAlphaComponent:0.3] setFill];
-	for (CGFloat x = origin > 0 ? origin : fmod(origin, step); x <= MIN(self.bounds.size.width, origin + _canvas.length * _second); x += step) UIRectFillUsingBlendMode(CGRectMake(x, 60, 1, 10), kCGBlendModeNormal);
+	for (CGFloat x = origin > 0 ? origin : fmod(origin, step); x <= MIN(self.bounds.size.width, origin + _canvas.length * _second); x += step) {
+		// the clock sits at the left end of the ruler
+		if (x > CGRectGetMaxX(_clock.frame)) UIRectFillUsingBlendMode(CGRectMake(x, 60, 1, 10), kCGBlendModeNormal);
+	}
 }
 
 - (BOOL)scrollBy:(CGPoint)move {
