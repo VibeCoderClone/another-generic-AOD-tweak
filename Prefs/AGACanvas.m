@@ -1250,7 +1250,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 // opacity share. "seen" stops two layers that name each other
 - (CGAffineTransform)inheritedBy:(NSDictionary *)element fade:(double *)fade seen:(NSHashTable *)seen {
 	NSDictionary *effect = AGAEffectNamed(AGAShownEffects(element), @"Parenting Helper");
-	NSUInteger index = [_elements indexOfObjectIdenticalTo:element];
+	NSUInteger index = [_elements indexOfObjectIdenticalTo:(NSMutableDictionary *)element];
 	if (!effect || index == NSNotFound) return CGAffineTransformIdentity;
 	[seen addObject:element];
 	// elements run back to front
