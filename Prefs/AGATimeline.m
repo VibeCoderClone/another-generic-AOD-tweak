@@ -130,7 +130,7 @@ static void AGAPeaks(NSString *media, void (^done)(NSData *peaks)) {
 
 // how far in from either end a touch trims instead of moving
 static CGFloat AGAEdge(UIView *clip) {
-	return MIN(20, clip.bounds.size.width / 3);
+	return MIN(30, clip.bounds.size.width / 3);
 }
 
 // begins at once on a trim handle, anywhere else once the finger has rested for 0.35 s
