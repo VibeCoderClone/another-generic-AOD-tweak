@@ -3,6 +3,7 @@
 #import <fcntl.h>
 #import <sys/stat.h>
 #import <unistd.h>
+#import <time.h>
 
 #define AGA_LOG_FILE "/var/mobile/Documents/agaodt_presist.log"
 
@@ -32,4 +33,22 @@ void AGALogWrite(BOOL error, const char *function, int line, NSString *format, .
 	if (file < 0) return;
 	write(file, data.bytes, data.length);
 	close(file);
+}
+
+static uint64_t agaProfTotals[AGAProfCount];
+static __thread AGAProfScope *agaProfCurrent;
+
+void AGAProfBegin(AGAProfScope *scope) {
+	scope->parent = agaProfCurrent;
+	agaProfCurrent = scope;
+	scope->start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+}
+void AGAProfEnd(AGAProfScope *scope) {
+	uint64_t spent = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - scope->start;
+	__atomic_fetch_add(&agaProfTotals[scope->section], spent - MIN(spent, scope->child), __ATOMIC_RELAXED);
+	if (scope->parent) scope->parent->child += spent;
+	agaProfCurrent = scope->parent;
+}
+uint64_t AGAProfTake(AGAProfSection section) {
+	return __atomic_exchange_n(&agaProfTotals[section], 0, __ATOMIC_RELAXED);
 }

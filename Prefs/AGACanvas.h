@@ -38,6 +38,8 @@ static inline BOOL AGAIsPlainNull(NSDictionary *element) {
 - (instancetype)initWithFrame:(CGRect)frame theme:(NSDictionary *)theme;
 - (void)add:(NSString *)type frame:(CGRect)frame extra:(NSDictionary *)extra;
 - (void)save;
+// pictures with a "frame" each, back to front, in a new group
+- (void)addPictures:(NSArray<NSDictionary *> *)pictures group:(NSString *)name;
 // the theme as it is saved, relative to this canvas
 - (NSDictionary *)storedTheme;
 // lays the theme out again for a canvas of another size

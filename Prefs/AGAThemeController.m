@@ -15,6 +15,10 @@
 // the widest the bottom panel gets
 static const CGFloat AGAPanelWide = 500;
 
+#import "AGAPSD.h"
+
+static NSData *AGAShrink(UIImage *image);
+
 @interface AGAThemeController () <PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIGestureRecognizerDelegate>
 @end
 
@@ -331,7 +335,7 @@ static const CGFloat AGAPanelWide = 500;
 	if (scale <= 0) return;
 	CGFloat x = MAX(0, (design.width * scale - size.width) / 2), y = MAX(0, (design.height * scale - size.height) / 2);
 	_pan = CGPointMake(MIN(x, MAX(-x, _pan.x)), MIN(y, MAX(-y, _pan.y)));
-	_canvas.transform = CGAffineTransformIdentity;
+	// no reset to identity first: inside an animation that makes the elements wobble
 	_canvas.bounds = (CGRect){CGPointZero, design};
 	_canvas.center = CGPointMake(size.width / 2 + _pan.x, size.height / 2 + _pan.y);
 	_canvas.transform = CGAffineTransformMakeScale(scale, scale);
@@ -423,6 +427,61 @@ static const CGFloat AGAPanelWide = 500;
 
 #pragma mark - Importing
 
+// every PSD layer becomes a picture of its own, together in one group. Not for the main thread
+- (void)importPSD:(NSURL *)source {
+	NSData *data = [NSData dataWithContentsOfURL:source options:NSDataReadingMappedIfSafe error:nil];
+	__block CGSize canvas;
+	dispatch_sync(dispatch_get_main_queue(), ^{ canvas = self->_canvas.bounds.size; });
+	NSMutableArray *layers = [NSMutableArray array];
+	NSUInteger skipped = 0;
+	aga_psd psd;
+	if (data && aga_psd_open(data.bytes, data.length, &psd) == 0) {
+		CGFloat scale = MIN(canvas.width / psd.width, canvas.height / psd.height);
+		CGPoint origin = CGPointMake((canvas.width - psd.width * scale) / 2, (canvas.height - psd.height * scale) / 2);
+		NSDictionary *blends = @{@"mul ": @"multiplyBlendMode", @"scrn": @"screenBlendMode", @"over": @"overlayBlendMode", @"dark": @"darkenBlendMode", @"lite": @"lightenBlendMode", @"diff": @"differenceBlendMode", @"lddg": @"plusL"};
+		for (int i = 0; i < psd.count; i++) {
+			@autoreleasepool {
+				aga_psd_layer *l = &psd.layers[i];
+				// folders and adjustment layers have no pixels
+				if (l->folder || l->width < 1 || l->height < 1) continue;
+				// themes live in preferences, so there is a limit
+				uint8_t *pixels = layers.count < 50 ? aga_psd_pixels(&psd, i) : NULL;
+				if (!pixels) { skipped++; continue; }
+				NSData *raw = [NSData dataWithBytesNoCopy:pixels length:(NSUInteger)l->width * l->height * 4 freeWhenDone:YES];
+				CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)raw);
+				CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+				CGImageRef image = CGImageCreate(l->width, l->height, 8, 32, (size_t)l->width * 4, space, (CGBitmapInfo)kCGImageAlphaLast, provider, NULL, true, kCGRenderingIntentDefault);
+				if (image) {
+					NSMutableDictionary *layer = [@{@"image": AGAShrink([UIImage imageWithCGImage:image]), @"alpha": @(round(l->opacity * 100))} mutableCopy];
+					layer[@"name"] = [NSString stringWithUTF8String:l->name] ?: @"Layer";
+					if (l->hidden) layer[@"hidden"] = @YES;
+					layer[@"blend"] = blends[[NSString stringWithFormat:@"%.4s", l->blend]];
+					layer[@"frame"] = [NSValue valueWithCGRect:CGRectMake(origin.x + l->left * scale, origin.y + l->top * scale, l->width * scale, l->height * scale)];
+					[layers addObject:layer];
+				} else skipped++;
+				CGImageRelease(image);
+				CGColorSpaceRelease(space);
+				CGDataProviderRelease(provider);
+			}
+		}
+		aga_psd_close(&psd);
+	}
+	// flattened or unsupported: the merged picture, if iOS can read it
+	if (!layers.count) {
+		[self addPicture:data ? [UIImage imageWithData:data] : nil media:nil kind:@"photo"];
+		return;
+	}
+	NSString *name = source.lastPathComponent.stringByDeletingPathExtension;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		[self->_canvas addPictures:layers group:name];
+		AGALog(@"PSD: %lu layers added, %lu skipped", (unsigned long)layers.count, (unsigned long)skipped);
+		if (!skipped) return;
+		UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%lu layers skipped", (unsigned long)skipped] message:@"Only 50 layers, with raw or RLE data, can be imported." preferredStyle:UIAlertControllerStyleAlert];
+		[alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+		[self presentViewController:alert animated:YES completion:nil];
+	});
+}
+
 - (void)request:(NSString *)what {
 	_purpose = [what hasPrefix:@"fill-"] ? @"fill" : [what hasPrefix:@"audio-"] ? @"audio" : @"picture";
 	if ([what hasSuffix:@"gallery"]) {
@@ -468,6 +527,10 @@ static const CGFloat AGAPanelWide = 500;
 	BOOL gif = [extension isEqual:@"gif"], movie = [type conformsToType:UTTypeMovie], audio = [_purpose isEqual:@"audio"];
 	NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:extension.length ? extension : @"bin"];
 	NSString *path = movie && !audio ? [NSTemporaryDirectory() stringByAppendingPathComponent:name] : [AGA_MEDIA_DIR stringByAppendingPathComponent:name];
+	if ([extension isEqual:@"psd"] && [_purpose isEqual:@"picture"]) {
+		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ [self importPSD:source]; });
+		return;
+	}
 	if (![_purpose isEqual:@"fill"] && (audio || gif || movie)) {
 		[files copyItemAtPath:source.path toPath:path error:nil];
 		if (audio) {
@@ -598,6 +661,14 @@ static NSData *AGAShrink(UIImage *image) {
 	if (!item) return;
 	NSFileManager *files = NSFileManager.defaultManager;
 	[files createDirectoryAtPath:AGA_MEDIA_DIR withIntermediateDirectories:YES attributes:nil error:nil];
+	if ([_purpose isEqual:@"picture"] && [item hasItemConformingToTypeIdentifier:@"com.adobe.photoshop-image"]) {
+		[item loadFileRepresentationForTypeIdentifier:@"com.adobe.photoshop-image" completionHandler:^(NSURL *url, NSError *error) {
+			// the file is gone when this block returns, this thread does all the reading
+			if (url) [self importPSD:url];
+			else [self addPicture:nil media:nil kind:@"psd"];
+		}];
+		return;
+	}
 	BOOL gif = [item hasItemConformingToTypeIdentifier:@"com.compuserve.gif"];
 	if (gif || [item hasItemConformingToTypeIdentifier:@"public.movie"]) {
 		[item loadFileRepresentationForTypeIdentifier:gif ? @"com.compuserve.gif" : @"public.movie" completionHandler:^(NSURL *url, NSError *error) {

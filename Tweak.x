@@ -88,6 +88,7 @@ static void notificationCallback(CFNotificationCenterRef center, void *observer,
 #pragma mark - Always On Display
 
 static void agaHide(NSString *reason);
+static void agaFadeReset(void);
 static BOOL agaCovered; // blanked because something is over the proximity sensor
 
 // seconds without input on the lock screen before the AOD comes back
@@ -267,6 +268,7 @@ static UIImage *agaStoredWallpaper(void) {
 }
 
 static UIImage *agaWallpaper(void) {
+	AGA_PROFILE(AGAProfWallpaper);
 	NSMutableArray<UIImage *> *images = [NSMutableArray array];
 	NSMutableArray<UIView *> *drawn = [NSMutableArray array];
 	for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -975,6 +977,7 @@ static void agaRelease(void) {
 
 static void agaHide(NSString *reason) {
 	if (!agaWindow) return;
+	agaFadeReset();
 	// never leave the display blanked behind us
 	agaSetCovered(NO);
 	agaSession++;
@@ -1038,6 +1041,52 @@ static void agaProbeFps(void) {
 	});
 }
 
+#pragma mark - Fade in
+
+#define AGA_FADE_KEY @"aga.fade"
+static NSHashTable<CALayer *> *agaFaded;
+
+// clock, date, widgets and the rest, found by class name as they differ between iOS versions
+static void agaFadeOut(UIView *view, NSTimeInterval seconds) {
+	if (view.hidden || view.alpha < 0.01) return;
+	NSString *name = NSStringFromClass(view.class);
+	for (NSString *part in @[@"LockScreenDateView", @"ProminentTime", @"ProminentSubtitle", @"ProminentDisplay", @"Complication", @"Widget", @"QuickActions", @"PageControl", @"TeachableMoments", @"AdjunctList", @"NotificationList"]) {
+		if (![name containsString:part]) continue;
+		CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+		fade.fromValue = @(view.layer.opacity);
+		fade.toValue = @0;
+		fade.duration = seconds;
+		// only the picture fades, removing the animation brings the view back
+		fade.fillMode = kCAFillModeForwards;
+		fade.removedOnCompletion = NO;
+		[view.layer addAnimation:fade forKey:AGA_FADE_KEY];
+		[agaFaded addObject:view.layer];
+		AGALog(@"fading out %@", name);
+		return;
+	}
+	for (UIView *child in view.subviews) agaFadeOut(child, seconds);
+}
+
+static void agaFadeReset(void) {
+	for (CALayer *layer in agaFaded.allObjects) [layer removeAnimationForKey:AGA_FADE_KEY];
+	[agaFaded removeAllObjects];
+}
+
+// the lock screen's own things fade first, then the AOD comes in over what is left
+static void agaFadeIn(UIWindow *window) {
+	if (!agaFaded) agaFaded = [NSHashTable weakObjectsHashTable];
+	agaFadeReset();
+	UIView *cover = agaCoverSheet().view;
+	agaFadeOut(cover.window ?: cover, 0.35);
+	window.alpha = 0;
+	NSUInteger session = agaSession;
+	[UIView animateWithDuration:0.35 delay:agaFaded.count ? 0.3 : 0 options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionAllowUserInteraction animations:^{
+		window.alpha = 1;
+	} completion:^(BOOL finished) {
+		if (session == agaSession) agaFadeReset();
+	}];
+}
+
 static BOOL agaShow(void) {
 	NSString *cutoff = agaCutoffReason();
 	if (cutoff) {
@@ -1051,7 +1100,9 @@ static BOOL agaShow(void) {
 	}
 
 	SBLockScreenManager *lock = [%c(SBLockScreenManager) sharedInstance];
-	if (![lock isUILocked]) [lock lockUIFromSource:1 withOptions:nil];
+	// there is only something to fade on a lock screen that is already showing
+	BOOL wasLocked = [lock isUILocked];
+	if (!wasLocked) [lock lockUIFromSource:1 withOptions:nil];
 	// never cover an unlocked phone
 	if (![lock isUILocked]) {
 		AGAError(@"AOD not shown: could not lock the phone");
@@ -1064,6 +1115,9 @@ static BOOL agaShow(void) {
 	agaWindow.windowScene = scene;
 	agaWindow.windowLevel = 2050;
 	agaWindow.rootViewController = [AGAAODController new];
+	NSNumber *fadeSetting = agaPref(@"fadeToAOD");
+	BOOL fading = wasLocked && !agaScreenBlanked() && (!fadeSetting || fadeSetting.boolValue);
+	if (fading) agaFadeIn(agaWindow);
 	agaWindow.hidden = NO;
 	AGALog(@"window up: scene=%@ level=%.0f", scene, agaWindow.windowLevel);
 
@@ -1084,7 +1138,7 @@ static BOOL agaShow(void) {
 	agaShownAt = CACurrentMediaTime();
 	// everything that isn't needed for the first frame waits until it is on screen
 	NSUInteger session = agaSession;
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((fading ? 0.75 : 0.1) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
 		if (session != agaSession || !agaWindow) return;
 		[(AGAAODController *)agaWindow.rootViewController start];
 

@@ -1039,6 +1039,23 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	[self save];
 }
 
+- (void)addPictures:(NSArray<NSDictionary *> *)pictures group:(NSString *)name {
+	NSString *uid = NSUUID.UUID.UUIDString;
+	[_groups addObject:[@{@"uid": uid, @"name": name.length ? name : @"PSD"} mutableCopy]];
+	for (NSDictionary *picture in pictures) {
+		NSMutableDictionary *element = [picture mutableCopy];
+		[element removeObjectForKey:@"frame"];
+		element[@"type"] = @"picture";
+		element[@"group"] = uid;
+		[self setFrame:[picture[@"frame"] CGRectValue] of:element];
+		if (_time > 0) element[@"start"] = @(_time);
+		element[@"duration"] = @5;
+		[_elements addObject:element];
+	}
+	_selected = _elements.lastObject;
+	[self save];
+}
+
 - (void)setNeedsDisplay {
 	[super setNeedsDisplay];
 	[_overlay setNeedsDisplay];
@@ -1094,6 +1111,12 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 
 - (void)layoutSubviews {
 	[super layoutSubviews];
+	// the panel's animation can flush this layout, elements must not glide along
+	[UIView performWithoutAnimation:^{ [self arrangeElements]; }];
+}
+
+- (void)arrangeElements {
+	AGA_PROFILE(AGAProfLayout);
 	[self layoutOverlay];
 	_content.frame = self.bounds;
 	NSHashTable *live = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
@@ -1436,6 +1459,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 }
 
 - (void)render:(AGAElementView *)view {
+	AGA_PROFILE(AGAProfMedia);
 	BOOL fresh = [self readFrame:view];
 	CIImage *frame = view.frameImage;
 	CGSize size = view.bounds.size;
@@ -1892,6 +1916,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 }
 
 - (void)drawElement:(NSDictionary *)element in:(CGRect)bounds {
+	AGA_PROFILE(AGAProfDraw);
 	NSArray *effects = AGAPictureEffects(AGAShownEffects(element));
 	// videos and GIFs play in their own view, their frames get the effects there
 	if (effects.count && !element[@"media"]) [self drawFiltered:element effects:effects in:bounds];
@@ -1899,6 +1924,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 }
 
 - (void)drawFiltered:(NSDictionary *)element effects:(NSArray<NSDictionary *> *)effects in:(CGRect)bounds {
+	AGA_PROFILE(AGAProfEffects);
 	CGFloat pad = [self extraOf:element] + ([element[@"type"] isEqual:@"pen"] ? [self value:@"line" of:element] : 0);
 	CGRect area = CGRectInset(bounds, -pad, -pad);
 	if (area.size.width < 1 || area.size.height < 1) return;

@@ -179,7 +179,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	return 4;
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-	return [@[@3, @12, @2, @6][section] integerValue];
+	return [@[@3, @13, @2, @6][section] integerValue];
 }
 - (NSString *)headerForSection:(NSInteger)section {
 	return @[@"", @"Performance", @"Experimental", @"Get help"][section];
@@ -285,6 +285,7 @@ static UIImage *AGARowIcon(NSString *name) {
 			case 8: return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"battery-low") title:@"Low battery cutoff" subtitle:@"No AOD below this level, 0 is off" key:@"batteryCutoff" format:@"%d%%" min:0 max:100 fallback:0];
 			case 9: return [self switchCell:@"Quiet hours" icon:AGARowIcon(@"moon") subtitle:@"No AOD during these hours" key:@"quietHours" fallback:NO];
 			case 10: return [self timeCell:@"Quiet from" icon:AGARowIcon(@"sunset") key:@"quietStart" fallback:23];
+			case 12: return [self switchCell:@"Fade into AOD" icon:AGARowIcon(@"moon") subtitle:@"Lock screen clock and widgets fade out" key:@"fadeToAOD" fallback:YES];
 			default: return [self timeCell:@"Quiet until" icon:AGARowIcon(@"sunrise") key:@"quietEnd" fallback:7];
 		}
 	}

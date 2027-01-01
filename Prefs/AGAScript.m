@@ -294,6 +294,7 @@ NSString *AGAScriptRun(NSDictionary *item, NSString **error) {
 }
 
 NSString *AGAScriptRunEvent(NSDictionary *item, NSString *trigger, NSUInteger count, NSString **shown, NSArray<NSDictionary *> **changes, NSString **error) {
+	AGA_PROFILE(AGAProfScript);
 	if (shown) *shown = nil;
 	if (changes) *changes = nil;
 	NSString *refused = nil;
