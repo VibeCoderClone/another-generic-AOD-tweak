@@ -952,12 +952,11 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	return CGPointMake(middle.x + turned.x, middle.y + turned.y);
 }
 
-// the X sits on the top left corner of the selection box, kept on screen
+// the X sits on the top left corner of the selection box and leaves the canvas with it,
+// like the resize handle
 - (CGPoint)deletePoint {
 	CGRect frame = CGRectInset([self frameOf:_selected], -4, -4);
-	CGPoint point = [self corner:frame.origin of:_selected];
-	CGFloat edge = 16 * MAX(1, _handleScale);
-	return CGPointMake(MAX(edge, point.x), MAX(edge, point.y));
+	return [self corner:frame.origin of:_selected];
 }
 
 - (void)save {
@@ -1112,10 +1111,14 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	[_overlay setNeedsDisplay];
 }
 
-// lets the resize handle be grabbed when it sits outside the canvas
+// lets the resize handle and the X be grabbed when they sit outside the canvas
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
 	if (_reachesOutside || [super pointInside:point withEvent:event]) return YES;
-	if (!_selected || AGAIsLabel(_selected) || [_selected[@"type"] isEqual:@"audio"] || [self flag:@"locked" of:_selected]) return NO;
+	if (!_selected || [_selected[@"type"] isEqual:@"audio"] || [self flag:@"locked" of:_selected]) return NO;
+	CGPoint cross = [self deletePoint];
+	if (hypot(point.x - cross.x, point.y - cross.y) < 22 * MAX(1, _handleScale)) return YES;
+	// the clock and date have no resize handle
+	if (AGAIsLabel(_selected)) return NO;
 	CGRect frame = [self frameOf:_selected];
 	CGPoint end = [self corner:CGPointMake(CGRectGetMaxX(frame), CGRectGetMaxY(frame)) of:_selected];
 	return hypot(point.x - end.x, point.y - end.y) < 30 * MAX(1, _handleScale);
