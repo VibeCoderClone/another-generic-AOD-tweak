@@ -77,6 +77,16 @@ static UIImage *AGAThanksIcon(NSString *file, CGFloat side) {
 	}];
 }
 
+// each name in a font that suits it, all of them already on iOS
+static UIFont *AGAThanksFont(NSString *name, CGFloat size) {
+	NSString *own = @{@"Alight Motion": @"AvenirNext-DemiBold", @"LuaJIT": @"Verdana-Bold"}[name];
+	UIFont *system = [UIFont systemFontOfSize:size weight:UIFontWeightSemibold];
+	if (own) return [UIFont fontWithName:own size:size] ?: system;
+	if (![name isEqualToString:@"Claude"]) return system; // SF Pro
+	UIFontDescriptor *serif = [system.fontDescriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignSerif]; // New York
+	return serif ? [UIFont fontWithDescriptor:serif size:size] : system;
+}
+
 // one thank you: icon and name, a trophy, what it is for
 @interface AGAThanksPage : AGAPage
 @property (nonatomic, strong) NSArray *entry;
@@ -99,7 +109,9 @@ static UIImage *AGAThanksIcon(NSString *file, CGFloat side) {
 	self.view.backgroundColor = UIColor.blackColor;
 
 	UIImageView *icon = [[UIImageView alloc] initWithImage:AGAThanksIcon(self.entry[1], 56)];
-	UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[icon, [self label:self.entry[0] size:34]]];
+	UILabel *name = [self label:self.entry[0] size:34];
+	name.font = AGAThanksFont(self.entry[0], 34);
+	UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[icon, name]];
 	header.spacing = 12;
 	header.alignment = UIStackViewAlignmentCenter;
 
@@ -168,6 +180,7 @@ static UIImage *AGAThanksIcon(NSString *file, CGFloat side) {
 		cell.detailTextLabel.text = AGALibraries()[path.row][1];
 	} else if (self.thanks) {
 		cell.textLabel.text = AGAThanks()[path.row][0];
+		cell.textLabel.font = AGAThanksFont(AGAThanks()[path.row][0], 17);
 		cell.imageView.image = AGAThanksIcon(AGAThanks()[path.row][1], 28);
 	} else {
 		cell.textLabel.text = path.row == 0 ? @"License" : @"Thank you";
