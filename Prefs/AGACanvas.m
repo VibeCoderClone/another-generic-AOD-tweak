@@ -126,6 +126,23 @@ static id AGAMix(NSDictionary *change, CGFloat p) {
 	return @(MIN([change[@"max"] doubleValue], MAX([change[@"min"] doubleValue], from + (to - from) * p)));
 }
 
+#pragma mark - History
+
+// immutable all the way down, so a later edit can't reach into an old state
+static id AGADeepCopy(id value) {
+	if ([value isKindOfClass:NSDictionary.class]) {
+		NSMutableDictionary *copy = [NSMutableDictionary dictionary];
+		for (id key in value) copy[key] = AGADeepCopy(value[key]);
+		return [copy copy];
+	}
+	if ([value isKindOfClass:NSArray.class]) {
+		NSMutableArray *copy = [NSMutableArray array];
+		for (id item in value) [copy addObject:AGADeepCopy(item)];
+		return [copy copy];
+	}
+	return value;
+}
+
 #pragma mark - Element views
 
 // frames are downscaled and capped, because SpringBoard has little memory to spare
@@ -354,6 +371,10 @@ static UIImage *AGAGifFrame(UIImage *gif, double at) {
 	BOOL _stopped;
 	// frameState of the last frame the running AOD asked to have laid out
 	NSArray *_shownState;
+	// states for undo, _at is the one on screen
+	NSMutableArray<NSDictionary *> *_history;
+	NSUInteger _at;
+	CFTimeInterval _savedAt;
 }
 
 static BOOL AGAIsLabel(NSDictionary *element) {
@@ -531,8 +552,11 @@ static BOOL AGAIsLabel(NSDictionary *element) {
 }
 
 - (void)set:(NSString *)key value:(id)value of:(NSMutableDictionary *)element {
+	BOOL carries = ([key isEqual:@"x"] || [key isEqual:@"y"]) && ![element[@"keys"][key] count];
+	double before = carries ? [[self read:key of:element] doubleValue] : 0;
 	element[key] = value;
 	if (element[@"keys"][key]) [self key:key value:value of:element];
+	if (carries) [self carry:element key:key by:[value doubleValue] - before depth:0];
 }
 
 - (void)addKey:(NSString *)key of:(NSMutableDictionary *)element {
@@ -962,11 +986,151 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 - (void)save {
 	[self linkMasks];
 	AGAGroupsNormalize(_elements, _groups);
+	[self record];
+	[self publish];
+}
+
+- (void)publish {
 	_theme[@"elements"] = _elements;
 	if (self.changed) self.changed([self storedTheme]);
 	[self setNeedsDisplay];
 	if (self.saved) self.saved();
 	if (self.edited) self.edited();
+}
+
+- (NSDictionary *)snapshot {
+	NSMutableDictionary *theme = [_theme mutableCopy];
+	[theme removeObjectsForKeys:@[@"elements", @"groups"]];
+	return @{@"theme": AGADeepCopy(theme), @"elements": AGADeepCopy(_elements), @"groups": AGADeepCopy(_groups)};
+}
+
+- (void)startHistory {
+	_history = [NSMutableArray arrayWithObject:[self snapshot]];
+	_at = 0;
+}
+
+- (void)record {
+	if (!_history) return;
+	NSDictionary *state = [self snapshot];
+	if ([state isEqual:_history[_at]]) return;
+	CFTimeInterval now = CACurrentMediaTime();
+	// saves in quick succession (a colour being dragged) are one step
+	BOOL stream = _at > 0 && _at + 1 == _history.count && now - _savedAt < 0.3 && [state[@"elements"] count] == [_history[_at][@"elements"] count];
+	_savedAt = now;
+	if (stream) {
+		_history[_at] = state;
+		return;
+	}
+	[_history removeObjectsInRange:NSMakeRange(_at + 1, _history.count - _at - 1)];
+	[_history addObject:state];
+	if (_history.count > 50) [_history removeObjectAtIndex:0];
+	_at = _history.count - 1;
+}
+
+- (BOOL)canUndo { return _at > 0; }
+- (BOOL)canRedo { return _at + 1 < _history.count; }
+
+- (void)undo {
+	[self endTyping];
+	[self finishPath];
+	if (!self.canUndo) return;
+	_at--;
+	[self restore];
+}
+
+- (void)redo {
+	[self endTyping];
+	[self finishPath];
+	if (!self.canRedo) return;
+	_at++;
+	[self restore];
+}
+
+- (void)restore {
+	[self pause];
+	[self clearAnimations];
+	self.linking = nil;
+	NSDictionary *state = _history[_at];
+	NSUInteger index = _selected ? [_elements indexOfObjectIdenticalTo:_selected] : NSNotFound;
+	NSString *type = _selected[@"type"];
+	// unchanged layers keep their object, and with it their view and video player
+	NSMutableArray *pool = [_elements mutableCopy];
+	[_elements removeAllObjects];
+	for (NSDictionary *saved in state[@"elements"]) {
+		NSUInteger same = [pool indexOfObject:saved];
+		[_elements addObject:same == NSNotFound ? [saved mutableCopy] : pool[same]];
+		if (same != NSNotFound) [pool removeObjectAtIndex:same];
+	}
+	[_groups removeAllObjects];
+	for (NSDictionary *group in state[@"groups"]) [_groups addObject:[group mutableCopy]];
+	[_theme setDictionary:state[@"theme"]];
+	_selected = index < _elements.count && [_elements[index][@"type"] isEqual:type] ? _elements[index] : nil;
+	_anchor = -1;
+	_savedAt = 0;
+	// before publishing, the theme is stored relative to this size
+	self.bounds = (CGRect){CGPointZero, AGACanvasSize(_theme, UIScreen.mainScreen.bounds.size)};
+	[self publish];
+}
+
+#pragma mark - Linking
+
+- (void)setLinking:(NSMutableDictionary *)linking {
+	_linking = linking;
+	if (self.linkingChanged) self.linkingChanged();
+}
+
+- (NSDictionary *)parentOf:(NSDictionary *)element {
+	if (!element[@"parentID"]) return nil;
+	for (NSDictionary *other in _elements) {
+		if (other != element && [other[@"uid"] isEqual:element[@"parentID"]]) return other;
+	}
+	return nil;
+}
+
+- (BOOL)linkTo:(NSMutableDictionary *)parent {
+	NSMutableDictionary *child = _linking;
+	if (!child || !parent || [_elements indexOfObjectIdenticalTo:child] == NSNotFound) return NO;
+	if ([child[@"type"] isEqual:@"audio"] || [parent[@"type"] isEqual:@"audio"]) return NO;
+	// no loops: the new parent must not follow the child already
+	NSDictionary *above = parent;
+	for (NSUInteger i = 0; above && i <= _elements.count; i++, above = [self parentOf:above]) {
+		if (above == child) return NO;
+	}
+	if (!parent[@"uid"]) parent[@"uid"] = NSUUID.UUID.UUIDString;
+	child[@"parentID"] = parent[@"uid"];
+	self.linking = nil;
+	_selected = child;
+	[self save];
+	return YES;
+}
+
+- (void)unlink:(NSMutableDictionary *)element {
+	[element removeObjectForKey:@"parentID"];
+	[self save];
+}
+
+// moving a layer by hand takes its linked layers along, keyframes and all.
+// A keyframed move needs none of this, inheritedBy: hands that on
+- (void)carry:(NSDictionary *)parent key:(NSString *)key by:(double)delta depth:(NSUInteger)depth {
+	if (!delta || !parent[@"uid"] || depth > _elements.count) return;
+	for (NSMutableDictionary *child in _elements) {
+		if ([self parentOf:child] != parent || [_mates indexOfObjectIdenticalTo:child] != NSNotFound) continue;
+		NSDictionary *effect = AGAEffectNamed(AGAShownEffects(child), @"Parenting Helper");
+		if (effect && !AGAEffectValue(effect, @"move")) continue;
+		child[key] = @([child[key] doubleValue] + delta);
+		if ([child[@"keys"][key] count]) {
+			NSMutableArray *track = [NSMutableArray array];
+			for (NSArray *frame in child[@"keys"][key]) {
+				NSMutableArray *moved = [frame mutableCopy];
+				moved[1] = @([frame[1] doubleValue] + delta);
+				[track addObject:[moved copy]];
+			}
+			NSMutableDictionary *keys = [child[@"keys"] mutableCopy];
+			keys[key] = [track copy];
+			child[@"keys"] = [keys copy];
+		}
+		[self carry:child key:key by:delta depth:depth + 1];
+	}
 }
 
 // the current theme, still in points
@@ -1375,13 +1539,18 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 // opacity share. "seen" stops two layers that name each other
 - (CGAffineTransform)inheritedBy:(NSDictionary *)element fade:(double *)fade seen:(NSHashTable *)seen {
 	NSDictionary *effect = AGAEffectNamed(AGAShownEffects(element), @"Parenting Helper");
+	NSDictionary *parent = [self parentOf:element];
 	NSUInteger index = [_elements indexOfObjectIdenticalTo:(NSMutableDictionary *)element];
-	if (!effect || index == NSNotFound) return CGAffineTransformIdentity;
+	if ((!effect && !parent) || index == NSNotFound) return CGAffineTransformIdentity;
 	[seen addObject:element];
-	// elements run back to front
-	NSInteger at = (NSInteger)index + (AGAEffectValue(effect, @"parent") == 0 ? -1 : 1);
-	if (at < 0 || at >= (NSInteger)_elements.count || [seen containsObject:_elements[at]]) return CGAffineTransformIdentity;
-	NSDictionary *parent = _elements[at];
+	if (!parent) {
+		// without a link the effect takes a neighbour, elements run back to front
+		NSInteger at = (NSInteger)index + (AGAEffectValue(effect, @"parent") == 0 ? -1 : 1);
+		if (at >= 0 && at < (NSInteger)_elements.count) parent = _elements[at];
+	}
+	if (!parent || [seen containsObject:parent]) return CGAffineTransformIdentity;
+	// a plain link has the effect's defaults: position, rotation and scale
+	if (!effect) effect = @{@"name": @"Parenting Helper"};
 
 	CGRect frame = [self frameOf:parent];
 	CGPoint shift = CGPointMake([self change:@"x" of:parent], [self change:@"y" of:parent]);
@@ -1785,6 +1954,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	// release whatever this layer was masking
 	for (NSMutableDictionary *other in _elements) {
 		if (element[@"uid"] && [other[@"maskID"] isEqual:element[@"uid"]]) [other removeObjectsForKeys:@[@"maskID", @"stencil"]];
+		if (element[@"uid"] && [other[@"parentID"] isEqual:element[@"uid"]]) [other removeObjectForKey:@"parentID"];
 	}
 	[_elements removeObjectAtIndex:index];
 }
@@ -2368,6 +2538,15 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 		return;
 	}
 	_start = [touches.anyObject locationInView:self];
+	// picking what to link to: a layer links, an empty spot cancels
+	if (_linking) {
+		NSMutableDictionary *hit = [self elementAt:_start];
+		if (hit) [self linkTo:hit];
+		else self.linking = nil;
+		_deleted = YES;
+		_editing = _dragging = NO;
+		return;
+	}
 	_dragging = NO;
 	_editing = NO;
 	_mates = nil;
@@ -2461,6 +2640,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+	_mates = nil;
 	if (_deleted) return;
 	CGPoint point = [touches.anyObject locationInView:self];
 	if (_editing) {
@@ -2528,6 +2708,7 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 		[self setFrame:_original of:_selected];
 		for (NSUInteger i = 0; i < _mates.count; i++) [self setFrame:_origins[i].CGRectValue of:_mates[i]];
 	}
+	_mates = nil;
 	_dragging = NO;
 	_stroke = nil;
 	if (_placing) {
@@ -2538,11 +2719,13 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	[self setNeedsDisplay];
 }
 
-// Hold a shape to change it, hold anything else with the Move tool to delete it
+// Hold a layer for its menu
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
 	// holding in the text field is for its own cursor
 	if (_typer) return gesture.view != self;
 	if (![gesture isKindOfClass:UILongPressGestureRecognizer.class]) return YES;
+	// this touch is spoken for
+	if (_deleted) return NO;
 	NSInteger index, part;
 	if ([self hitPoint:[gesture locationInView:self] anchor:&index part:&part]) return NO;
 	NSDictionary *element = [self elementAt:[gesture locationInView:self]];
@@ -2555,10 +2738,10 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	NSMutableDictionary *element = [self elementAt:[press locationInView:self]];
 	if (!element) return;
 	[[UIImpactFeedbackGenerator new] impactOccurred];
-	if (self.wantsShapeMenu && [element[@"type"] isEqual:@"shape"]) {
+	if (self.wantsMenu) {
 		_selected = element;
 		[self setNeedsDisplay];
-		self.wantsShapeMenu(element, [press locationInView:self]);
+		self.wantsMenu(element, [press locationInView:self]);
 		return;
 	}
 	[self drop:element];

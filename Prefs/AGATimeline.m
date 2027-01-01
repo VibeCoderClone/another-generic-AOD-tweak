@@ -187,7 +187,7 @@ static CGFloat AGAEdge(UIView *clip) {
 @end
 
 @implementation AGATimeline {
-	UIButton *_play, *_key, *_graph;
+	UIButton *_play, *_key, *_graph, *_undo, *_redo;
 	__weak NSDictionary *_revealed;
 	UILabel *_clock;
 	UIView *_rows, *_head, *_dot;
@@ -226,6 +226,18 @@ static CGFloat AGAEdge(UIView *clip) {
 		_play.accessibilityLabel = @"Play";
 		[_play addTarget:self action:@selector(toggle) forControlEvents:UIControlEventTouchUpInside];
 		[self addSubview:_play];
+		_undo = [UIButton buttonWithType:UIButtonTypeCustom];
+		_undo.accessibilityLabel = @"Undo";
+		[_undo setImage:[UIImage systemImageNamed:@"arrow.uturn.backward"] forState:UIControlStateNormal];
+		[_undo addTarget:self action:@selector(step:) forControlEvents:UIControlEventTouchUpInside];
+		_redo = [UIButton buttonWithType:UIButtonTypeCustom];
+		_redo.accessibilityLabel = @"Redo";
+		[_redo setImage:[UIImage systemImageNamed:@"arrow.uturn.forward"] forState:UIControlStateNormal];
+		[_redo addTarget:self action:@selector(step:) forControlEvents:UIControlEventTouchUpInside];
+		for (UIButton *button in @[_undo, _redo]) {
+			button.tintColor = AGAInk();
+			[self addSubview:button];
+		}
 		_settings = [UIButton buttonWithType:UIButtonTypeCustom];
 		_settings.tintColor = AGAInk();
 		_settings.accessibilityLabel = @"Settings";
@@ -266,6 +278,11 @@ static CGFloat AGAEdge(UIView *clip) {
 	if (_canvas.playing) [_canvas pause];
 	else [_canvas play];
 	[self update];
+}
+
+- (void)step:(UIButton *)button {
+	[_momentum stop];
+	if (self.stepped) self.stepped(button == _redo);
 }
 
 // the selected element's keyframe under the playhead, nil when it isn't on one
@@ -322,6 +339,8 @@ static CGFloat AGAEdge(UIView *clip) {
 	[super layoutSubviews];
 	CGFloat width = self.bounds.size.width;
 	_play.frame = CGRectMake(width / 2 - 22, 8, 44, 44);
+	_undo.frame = CGRectMake(width / 2 - 114, 8, 44, 44);
+	_redo.frame = CGRectMake(width / 2 - 70, 8, 44, 44);
 	_settings.frame = CGRectMake(width - 56, 8, 44, 44);
 	_key.frame = CGRectMake(width - 104, 8, 44, 44);
 	_graph.frame = CGRectMake(width - 148, 8, 44, 44);
@@ -470,6 +489,10 @@ static CGFloat AGAEdge(UIView *clip) {
 	}
 	UIImage *wanted = _canvas.playing ? pause : play;
 	if ([_play imageForState:UIControlStateNormal] != wanted) [_play setImage:wanted forState:UIControlStateNormal];
+	_undo.enabled = _canvas.canUndo;
+	_undo.alpha = _undo.enabled ? 1 : 0.35;
+	_redo.enabled = _canvas.canRedo;
+	_redo.alpha = _redo.enabled ? 1 : 0.35;
 	_key.enabled = _canvas.selected != nil;
 	_key.alpha = _key.enabled ? 1 : 0.35;
 	_graph.enabled = _key.enabled;
@@ -611,6 +634,11 @@ static CGFloat AGAEdge(UIView *clip) {
 			run();
 		}]];
 	};
+	__weak __typeof__(self) weakSelf = self;
+	if (![element[@"type"] isEqual:@"audio"]) action(@"Link to…", UIAlertActionStyleDefault, ^{
+		if (weakSelf.linkWanted) weakSelf.linkWanted(element);
+	});
+	if ([canvas parentOf:element]) action(@"Unlink", UIAlertActionStyleDefault, ^{ [canvas unlink:element]; });
 	action(@"Duplicate", UIAlertActionStyleDefault, ^{ [canvas duplicateSelected]; });
 	action(@"Bring forward", UIAlertActionStyleDefault, ^{ [canvas moveSelected:1]; });
 	action(@"Send backward", UIAlertActionStyleDefault, ^{ [canvas moveSelected:-1]; });

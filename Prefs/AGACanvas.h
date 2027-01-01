@@ -38,6 +38,18 @@ static inline BOOL AGAIsPlainNull(NSDictionary *element) {
 - (instancetype)initWithFrame:(CGRect)frame theme:(NSDictionary *)theme;
 - (void)add:(NSString *)type frame:(CGRect)frame extra:(NSDictionary *)extra;
 - (void)save;
+// undo and redo, only the editor asks for them so the AOD keeps no copies
+- (void)startHistory;
+@property (nonatomic, readonly) BOOL canUndo, canRedo;
+- (void)undo;
+- (void)redo;
+// linking: "parentID" names the layer this one follows
+@property (nonatomic, strong) NSMutableDictionary *linking;
+@property (nonatomic, copy) void (^linkingChanged)(void);
+- (NSDictionary *)parentOf:(NSDictionary *)element;
+// links "linking" to parent, NO when that would be a loop or it can't be linked
+- (BOOL)linkTo:(NSMutableDictionary *)parent;
+- (void)unlink:(NSMutableDictionary *)element;
 // a text being typed right on the canvas, after a double tap
 @property (nonatomic, readonly) BOOL typing;
 @property (nonatomic, copy) void (^typingChanged)(void);
@@ -152,8 +164,8 @@ static inline BOOL AGAIsPlainNull(NSDictionary *element) {
 // what the Shape tool draws: "rect", "square", "circle" or "star"
 @property (nonatomic, copy) NSString *shape;
 - (void)setShape:(NSString *)shape of:(NSMutableDictionary *)element;
-// a shape was held, without a handler holding deletes it like anything else
-@property (nonatomic, copy) void (^wantsShapeMenu)(NSMutableDictionary *element, CGPoint point);
+// a layer was held, without a handler holding deletes it
+@property (nonatomic, copy) void (^wantsMenu)(NSMutableDictionary *element, CGPoint point);
 
 // "pencil" draws freehand, "vector" places bezier anchors
 @property (nonatomic, copy) NSString *pen;

@@ -13,6 +13,10 @@
 // the graph button beside the keyframe button was tapped
 @property (nonatomic, copy) void (^graphed)(void);
 - (void)reload;
+// the undo or redo button was tapped
+@property (nonatomic, copy) void (^stepped)(BOOL redo);
+// "Link to…" in a clip's menu
+@property (nonatomic, copy) void (^linkWanted)(NSMutableDictionary *element);
 - (void)update;
 // how much of the bottom the panel hides
 @property (nonatomic) CGFloat covered;

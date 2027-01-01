@@ -36,7 +36,7 @@ static NSData *AGAShrink(UIImage *image);
 	CGFloat _laidPanel, _laidStage;
 	BOOL _keepingAwake, _idleWasDisabled;
 	CGSize _laidSize;
-	UIButton *_back, *_applyButton, *_add, *_shrink;
+	UIButton *_back, *_applyButton, *_add, *_shrink, *_linkBanner;
 	CGFloat _zoom, _keyboard;
 	CGPoint _pan;
 	NSDictionary *_initial;
@@ -114,7 +114,18 @@ static NSData *AGAShrink(UIImage *image);
 		__typeof__(self) me = weakSelf;
 		return me ? [me->_panel keyframeKeys] : @[];
 	};
-	_timeline.picked = ^(NSMutableDictionary *element) { [weakSelf select:element]; };
+	_timeline.picked = ^(NSMutableDictionary *element) { [weakSelf pick:element]; };
+	_timeline.linkWanted = ^(NSMutableDictionary *element) { [weakSelf startLinking:element]; };
+	_timeline.stepped = ^(BOOL redo) { [weakSelf step:redo]; };
+	[_canvas startHistory];
+	_linkBanner = [UIButton buttonWithType:UIButtonTypeCustom];
+	_linkBanner.backgroundColor = AGAInk();
+	_linkBanner.layer.cornerRadius = 22;
+	_linkBanner.titleLabel.font = AGAFont(14);
+	_linkBanner.hidden = YES;
+	[_linkBanner setTitle:@"Tap a layer · Cancel" forState:UIControlStateNormal];
+	[_linkBanner setTitleColor:AGAPaper() forState:UIControlStateNormal];
+	[_linkBanner addTarget:self action:@selector(cancelLinking) forControlEvents:UIControlEventTouchUpInside];
 	_timeline.graphed = ^{ [weakSelf showGraph]; };
 	_timeline.settings.menu = [self settingsMenu];
 	_timeline.settings.showsMenuAsPrimaryAction = YES;
@@ -140,14 +151,18 @@ static NSData *AGAShrink(UIImage *image);
 	_canvas.typingChanged = ^{ [weakSelf.view setNeedsLayout]; };
 	_panel.closed = ^{ [weakSelf.view setNeedsLayout]; };
 	_panel.stepAside = ^(double seconds) { [weakSelf stepAside:seconds]; };
-	for (UIView *view in @[_timeline, _back, _applyButton, _add, _shrink, _panel]) [self.view addSubview:view];
+	for (UIView *view in @[_timeline, _back, _applyButton, _add, _shrink, _panel, _linkBanner]) [self.view addSubview:view];
 	// the other rows must be in sight while a track is moved
 	__weak AGAPanel *panel = _panel;
 	_timeline.lifting = ^{ if (!panel.hidden) [panel dismiss]; };
 
 	_canvas.edited = ^{ [weakSelf edited]; };
 	_canvas.ticked = ^(double time) { [weakSelf ticked]; };
-	_canvas.wantsShapeMenu = ^(NSMutableDictionary *element, CGPoint point) { [weakSelf select:element]; };
+	_canvas.wantsMenu = ^(NSMutableDictionary *element, CGPoint point) { [weakSelf menuFor:element at:point]; };
+	_canvas.linkingChanged = ^{
+		__typeof__(self) me = weakSelf;
+		if (me) me->_linkBanner.hidden = !me->_canvas.linking;
+	};
 	[_timeline reload];
 	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];
 }
@@ -284,6 +299,69 @@ static NSData *AGAShrink(UIImage *image);
 	[self.view setNeedsLayout];
 }
 
+- (void)pick:(NSMutableDictionary *)element {
+	if (_canvas.linking) [_canvas linkTo:element];
+	else [self select:element];
+}
+
+- (void)startLinking:(NSMutableDictionary *)element {
+	_canvas.selected = element;
+	_shown = element;
+	[_panel dismiss];
+	_canvas.linking = element;
+	[_timeline reload];
+}
+
+- (void)cancelLinking {
+	_canvas.linking = nil;
+}
+
+// holding a layer on the canvas
+- (void)menuFor:(NSMutableDictionary *)element at:(CGPoint)point {
+	__weak __typeof__(self) weakSelf = self;
+	__weak AGACanvas *canvas = _canvas;
+	UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+	void (^action)(NSString *, UIAlertActionStyle, void (^)(void)) = ^(NSString *title, UIAlertActionStyle style, void (^run)(void)) {
+		[sheet addAction:[UIAlertAction actionWithTitle:title style:style handler:^(UIAlertAction *ignored) { run(); }]];
+	};
+	action(@"Link to…", UIAlertActionStyleDefault, ^{ [weakSelf startLinking:element]; });
+	NSDictionary *parent = [_canvas parentOf:element];
+	if (parent) {
+		NSString *name = parent[@"name"] ?: parent[@"text"] ?: [parent[@"type"] capitalizedString];
+		action([@"Unlink from " stringByAppendingString:name], UIAlertActionStyleDefault, ^{ [canvas unlink:element]; });
+	}
+	action(@"Edit", UIAlertActionStyleDefault, ^{ [weakSelf select:element]; });
+	action(@"Delete", UIAlertActionStyleDestructive, ^{
+		canvas.selected = element;
+		[canvas removeSelected];
+	});
+	[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	// iPad shows it as a popover, which needs somewhere to point
+	sheet.popoverPresentationController.sourceView = _canvas;
+	sheet.popoverPresentationController.sourceRect = CGRectMake(point.x, point.y, 1, 1);
+	[self presentViewController:sheet animated:YES completion:nil];
+	[_timeline reload];
+}
+
+- (void)step:(BOOL)redo {
+	_canvas.linking = nil;
+	// the pen pages stay open, any other page may be showing what is about to go
+	BOOL open = !_panel.hidden && ![_canvas.tool isEqual:@"pen"];
+	if (open && _canvas.selected) [_panel show:@"select"];
+	if (redo) [_canvas redo];
+	else [_canvas undo];
+	_shown = _canvas.selected;
+	_count = _canvas.elements.count;
+	if (open && _shown) [_panel show:@"select"];
+	else if (open) [_panel dismiss];
+	// loop, length and preview size may have changed
+	_timeline.settings.menu = [self settingsMenu];
+	_canvas.time = _canvas.time;
+	[self applyZoom];
+	[_timeline reload];
+	[self.view setNeedsLayout];
+}
+
 - (void)showGraph {
 	[_panel show:@"graph"];
 	[self.view setNeedsLayout];
@@ -377,6 +455,7 @@ static NSData *AGAShrink(UIImage *image);
 	CGSize size = self.view.bounds.size;
 	UIEdgeInsets safe = self.view.safeAreaInsets;
 	_back.frame = CGRectMake(12, safe.top, 44, 44);
+	_linkBanner.frame = CGRectMake(64, safe.top, MAX(0, size.width - 178), 44);
 	CGFloat apply = 90;
 	_applyButton.frame = CGRectMake(size.width - 12 - apply, safe.top, apply, 44);
 	CGSize design = AGACanvasSize(_canvas.theme, UIScreen.mainScreen.bounds.size);
