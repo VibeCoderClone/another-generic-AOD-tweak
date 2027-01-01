@@ -228,6 +228,9 @@ static UIImage *AGAGifFrame(UIImage *gif, double at) {
 - (void)fit;
 @end
 
+@interface AGACanvas () <UITextViewDelegate>
+@end
+
 @interface AGACanvas (Drawing)
 - (void)drawElement:(NSDictionary *)element in:(CGRect)bounds;
 @end
@@ -337,6 +340,9 @@ static UIImage *AGAGifFrame(UIImage *gif, double at) {
 	NSMutableArray<NSValue *> *_origins;
 	// picked in a list, so it moves without its group
 	BOOL _solo;
+	UITextView *_typer;
+	NSMutableDictionary *_typing;
+	NSString *_typedBefore;
 	// by element: what scripts set, drawn in place of its own values, and what is still moving
 	NSMapTable *_live, *_animations;
 	CADisplayLink *_link, *_clock, *_pump;
@@ -1109,10 +1115,97 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	return hypot(point.x - end.x, point.y - end.y) < 30 * MAX(1, _handleScale);
 }
 
+#pragma mark - Typing in place
+
+- (BOOL)typing {
+	return _typer != nil;
+}
+
+- (void)startTyping {
+	_typing = _selected;
+	_typedBefore = [[self read:@"text" of:_typing] copy] ?: @"";
+	UITextView *text = [[UITextView alloc] initWithFrame:CGRectZero];
+	CGFloat size = [[self read:@"font" of:_typing] doubleValue] ?: [self frameOf:_typing].size.height / 1.2;
+	text.font = [self fontOf:_typing size:size];
+	text.textColor = AGAColor([self value:@"color" of:_typing]);
+	text.backgroundColor = UIColor.clearColor;
+	text.textContainerInset = UIEdgeInsetsZero;
+	text.textContainer.lineFragmentPadding = 0;
+	text.scrollEnabled = NO;
+	text.clipsToBounds = NO;
+	text.keyboardAppearance = UIKeyboardAppearanceDark;
+	text.layer.borderColor = UIColor.systemBlueColor.CGColor;
+	text.layer.borderWidth = MAX(1, _handleScale);
+	text.text = _typedBefore;
+	text.delegate = self;
+	// Return makes a new line, so Done sits on the keyboard
+	UIToolbar *bar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
+	__weak __typeof__(self) weakSelf = self;
+	UIBarButtonItem *space = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
+	UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone primaryAction:[UIAction actionWithHandler:^(UIAction *action) { [weakSelf endTyping]; }]];
+	bar.items = @[space, done];
+	text.inputAccessoryView = bar;
+	_typer = text;
+	_overlay.hidden = YES;
+	[self addSubview:text];
+	[self setNeedsLayout];
+	[text becomeFirstResponder];
+	[text selectAll:nil];
+	if (self.typingChanged) self.typingChanged();
+}
+
+// over the element, with its turn and scale, taller when the text needs it
+- (void)placeTyper {
+	if (!_typer) return;
+	AGAElementView *view = [_views objectForKey:_typing];
+	if (!view) return;
+	CGSize size = [self frameOf:_typing].size;
+	CGFloat tall = MAX(size.height, [_typer sizeThatFits:CGSizeMake(size.width, CGFLOAT_MAX)].height);
+	view.alpha = 0;
+	_typer.transform = CGAffineTransformIdentity;
+	_typer.bounds = CGRectMake(0, 0, size.width, tall);
+	CGPoint down = CGPointApplyAffineTransform(CGPointMake(0, (tall - size.height) / 2), view.transform);
+	_typer.center = CGPointMake(view.center.x + down.x, view.center.y + down.y);
+	_typer.transform = view.transform;
+	[self bringSubviewToFront:_typer];
+}
+
+- (void)textViewDidChange:(UITextView *)text {
+	[self set:@"text" value:[text.text copy] of:_typing];
+	[self setNeedsLayout];
+	[self setNeedsDisplay];
+}
+
+- (void)textViewDidEndEditing:(UITextView *)text {
+	[self endTyping];
+}
+
+- (void)endTyping {
+	UITextView *text = _typer;
+	if (!text) return;
+	_typer = nil;
+	text.delegate = nil;
+	// an empty text could not be found again, so the old one stays
+	if (![text.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) [self set:@"text" value:_typedBefore of:_typing];
+	BOOL changed = ![text.text isEqualToString:_typedBefore];
+	[text resignFirstResponder];
+	[text removeFromSuperview];
+	_typing = nil;
+	_overlay.hidden = NO;
+	[self setNeedsLayout];
+	[self setNeedsDisplay];
+	if (changed) [self save];
+	if (self.typingChanged) self.typingChanged();
+	if (self.edited) self.edited();
+}
+
 - (void)layoutSubviews {
 	[super layoutSubviews];
 	// the panel's animation can flush this layout, elements must not glide along
-	[UIView performWithoutAnimation:^{ [self arrangeElements]; }];
+	[UIView performWithoutAnimation:^{
+		[self arrangeElements];
+		[self placeTyper];
+	}];
 }
 
 - (void)arrangeElements {
@@ -2258,6 +2351,13 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 	// editing works on the real values, or a preview would end up saved
 	[self clearAnimations];
 	[self layoutIfNeeded];
+	if (_typer) {
+		// a tap outside the text finishes it, and does nothing else
+		if (![touches.anyObject.view isDescendantOfView:_typer]) [self endTyping];
+		_deleted = YES;
+		_editing = _dragging = NO;
+		return;
+	}
 	_start = [touches.anyObject locationInView:self];
 	_dragging = NO;
 	_editing = NO;
@@ -2282,6 +2382,16 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 		_selected = nil;
 		[self save];
 		return;
+	}
+	// the second tap of a double tap on a selected text types into it
+	if (touches.anyObject.tapCount == 2 && !locked && [_selected[@"type"] isEqual:@"text"]) {
+		AGAElementView *view = [_views objectForKey:_selected];
+		// some slack, the preview may move a bit after the first tap
+		if (view && CGRectContainsPoint(CGRectInset(view.bounds, -30, -30), [self convertPoint:_start toView:view])) {
+			_deleted = YES; // the rest of this touch is ignored
+			[self startTyping];
+			return;
+		}
 	}
 	// the resize handle works with any tool
 	CGRect selected = _selected ? [self frameOf:_selected] : CGRectNull;
@@ -2421,6 +2531,8 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 
 // Hold a shape to change it, hold anything else with the Move tool to delete it
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+	// holding in the text field is for its own cursor
+	if (_typer) return gesture.view != self;
 	if (![gesture isKindOfClass:UILongPressGestureRecognizer.class]) return YES;
 	NSInteger index, part;
 	if ([self hitPoint:[gesture locationInView:self] anchor:&index part:&part]) return NO;

@@ -137,6 +137,7 @@ static NSData *AGAShrink(UIImage *image);
 	_panel.host = self;
 	_panel.hidden = YES;
 	_panel.request = ^(NSString *what) { [weakSelf request:what]; };
+	_canvas.typingChanged = ^{ [weakSelf.view setNeedsLayout]; };
 	_panel.closed = ^{ [weakSelf.view setNeedsLayout]; };
 	_panel.stepAside = ^(double seconds) { [weakSelf stepAside:seconds]; };
 	for (UIView *view in @[_timeline, _back, _applyButton, _add, _shrink, _panel]) [self.view addSubview:view];
@@ -386,6 +387,9 @@ static NSData *AGAShrink(UIImage *image);
 	// room is kept for the tallest panel page (400) and the transport row (56), open or
 	// not, so the preview stays put while moving between pages
 	if (!_full) height = MIN(height, MAX(180, size.height - top - safe.bottom - panelWidth / 390 * 400 - 56));
+	// while typing, the whole preview fits above the keyboard
+	if (_canvas.typing && _keyboard > 0) height = MAX(120, size.height - _keyboard - top);
+	_panel.alpha = _canvas.typing ? 0 : 1;
 	CGFloat width = panelWidth, tall = width / 390 * _panel.pageHeight;
 	// the background still reaches the bottom edge, only the controls move above the home indicator
 	CGFloat inset = _keyboard > 0 ? 0 : safe.bottom;
@@ -692,6 +696,7 @@ static NSData *AGAShrink(UIImage *image) {
 }
 
 - (void)applyTheme {
+	[_canvas endTyping];
 	[_canvas finishPath];
 	[_canvas save];
 	// the saved theme is what gets applied, not the one the editor opened with
@@ -704,6 +709,7 @@ static NSData *AGAShrink(UIImage *image) {
 }
 
 - (void)close {
+	[_canvas endTyping];
 	[_canvas finishPath];
 	[_canvas pause];
 	// from the presenter, so an open property sheet goes away too

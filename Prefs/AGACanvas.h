@@ -38,6 +38,10 @@ static inline BOOL AGAIsPlainNull(NSDictionary *element) {
 - (instancetype)initWithFrame:(CGRect)frame theme:(NSDictionary *)theme;
 - (void)add:(NSString *)type frame:(CGRect)frame extra:(NSDictionary *)extra;
 - (void)save;
+// a text being typed right on the canvas, after a double tap
+@property (nonatomic, readonly) BOOL typing;
+@property (nonatomic, copy) void (^typingChanged)(void);
+- (void)endTyping;
 // pictures with a "frame" each, back to front, in a new group
 - (void)addPictures:(NSArray<NSDictionary *> *)pictures group:(NSString *)name;
 // the theme as it is saved, relative to this canvas
