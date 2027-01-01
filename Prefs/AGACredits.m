@@ -1,6 +1,7 @@
 #import "AGACredits.h"
 #import "AGADesignIcons.h"
 #import "Trophies/AGATrophyAlightMotion.h"
+#import "Trophies/AGATrophyLastLook.h"
 #import "Trophies/AGATrophyLucide.h"
 #import "Trophies/AGATrophyLuaJIT.h"
 
@@ -47,7 +48,6 @@ static NSString *AGALicenseText(NSString *file) {
 
 // a cup with handles, a stem and a foot, each thank you puts its own thing on the cup
 #define AGA_CUP @"M 7 3 L 17 3 L 17 9 C 17 11.76 14.76 14 12 14 C 9.24 14 7 11.76 7 9 Z "
-#define AGA_STAND @"M 7 5 L 4 5 C 4 8 5 10 7.5 10.5 M 17 5 L 20 5 C 20 8 19 10 16.5 10.5 M 12 14 L 12 18 M 9 21 L 10 18 L 14 18 L 15 21 M 7 21 L 17 21 "
 
 // name, icon file in Resources, what it is thanked for, trophy color, trophy path on a 24x24 grid
 // (an empty path: that trophy has its own file in Trophies)
@@ -60,7 +60,7 @@ static NSArray<NSArray *> *AGAThanks(void) {
 		@[@"Alight Motion", @"thanks-alightmotion", @"For the timeline and keyframe ideas I happily \u201cborrowed\u201d", @0x5fc48a,
 			@""],
 		@[@"LastLook", @"thanks-lastlook", @"For showing what an Always On Display could look like", @0xc58be0,
-			AGA_CUP AGA_STAND @"M 8.5 8 C 10.5 5 13.5 5 15.5 8 C 13.5 11 10.5 11 8.5 8 Z M 13 8 C 13 8.55 12.55 9 12 9 C 11.45 9 11 8.55 11 8 C 11 7.45 11.45 7 12 7 C 12.55 7 13 7.45 13 8 Z"],
+			@""],
 		// code brackets for handles and a pen nib for a stem
 		@[@"Claude", @"thanks-claude", @"For helping with the design, the code and that screenshot bug", @0xd97757,
 			AGA_CUP @"M 5 5 L 1.5 8.5 L 5 12 M 19 5 L 22.5 8.5 L 19 12 M 10.5 14 L 10.5 18 L 12 20 L 13.5 18 L 13.5 14 M 10.5 18 L 13.5 18 M 7 20 L 10.5 20 M 13.5 20 L 17 20 L 17 22 L 7 22 L 7 20"],
@@ -109,6 +109,8 @@ static UIImage *AGAThanksIcon(NSString *file, CGFloat side) {
 		cup = AGATrophyLucide(220, color);
 	} else if ([self.entry[0] isEqualToString:@"Alight Motion"]) {
 		cup = AGATrophyAlightMotion(220, color);
+	} else if ([self.entry[0] isEqualToString:@"LastLook"]) {
+		cup = AGATrophyLastLook(220, color);
 	} else if ([self.entry[0] isEqualToString:@"LuaJIT"]) {
 		cup = AGATrophyLuaJIT(220, color);
 	} else {
