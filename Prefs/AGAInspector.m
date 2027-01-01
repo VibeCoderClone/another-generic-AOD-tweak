@@ -145,11 +145,12 @@ static NSDictionary *AGAAction(NSString *title, NSString *action) {
 		if ([key isEqual:@"h"]) frame.size.height = value;
 		[_canvas setFrame:frame of:element];
 	} else if ([key isEqual:@"font"] && [element[@"type"] isEqual:@"text"]) {
-		// text is sized by its box
+		// the box scales along, so the lines break in the same places
 		CGRect frame = [_canvas frameOf:element];
-		double scale = value * 1.2 / MAX(frame.size.height, 1);
-		frame.size = CGSizeMake(frame.size.width * scale, value * 1.2);
+		double ratio = value / MAX([element[@"font"] doubleValue] ?: frame.size.height / 1.2, 0.1);
+		frame.size = CGSizeMake(frame.size.width * ratio, frame.size.height * ratio);
 		[_canvas setFrame:frame of:element];
+		[_canvas set:@"font" value:@(value) of:element];
 	} else if ([key isEqual:@"clip"] && !value) {
 		[_canvas maskLayer:element with:nil];
 	} else {

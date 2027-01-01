@@ -455,10 +455,11 @@
 		[weakSelf ask:@"Size" current:[NSString stringWithFormat:@"%.0f", size * unit] done:^(NSString *text) {
 			double value = MAX(0.1, text.doubleValue / unit);
 			AGACanvas *canvas = weakSelf.canvas;
-			// the clock and date are sized by their font, text grows its box with it
+			// a text's box scales along, so its lines break in the same places
 			if ([canvas.selected[@"type"] isEqual:@"text"]) {
 				CGRect frame = [canvas frameOf:canvas.selected];
-				frame.size = CGSizeMake(frame.size.width * value * 1.2 / MAX(frame.size.height, 1), value * 1.2);
+				double ratio = value / MAX(size, 0.1);
+				frame.size = CGSizeMake(frame.size.width * ratio, frame.size.height * ratio);
 				[canvas setFrame:frame of:canvas.selected];
 			}
 			[weakSelf put:@"font" object:@(value)];

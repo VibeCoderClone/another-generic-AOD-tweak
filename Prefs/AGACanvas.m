@@ -1006,10 +1006,11 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 			frame = CGRectMake(CGRectGetMidX(frame) - least / 2, CGRectGetMidY(frame) - least / 2, least, least);
 		}
 	}
-	// text is sized by its box, like in the Property panel
-	if (live[@"font"] && [element[@"type"] isEqual:@"text"]) {
-		CGFloat height = [live[@"font"] doubleValue] * 1.2;
-		frame.size = CGSizeMake(frame.size.width * height / MAX(frame.size.height, 1), height);
+	// the box follows a script's font size, unless the script sizes the box itself
+	if (live[@"font"] && !live[@"w"] && !live[@"h"] && [element[@"type"] isEqual:@"text"]) {
+		double base = [element[@"font"] doubleValue] ?: frame.size.height / 1.2;
+		CGFloat ratio = [live[@"font"] doubleValue] / MAX(base, 0.1);
+		frame.size = CGSizeMake(frame.size.width * ratio, frame.size.height * ratio);
 	}
 	// last, so squaring a shape can't move what the script placed
 	if (live[@"x"]) frame.origin.x = [live[@"x"] doubleValue];
@@ -1027,6 +1028,11 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 }
 
 - (void)setFrame:(CGRect)frame of:(NSMutableDictionary *)element {
+	// a text's box and font are set apart: before its height first changes, it keeps the size it had
+	if ([element[@"type"] isEqual:@"text"] && !element[@"font"]) {
+		double old = [[self read:@"h" of:element] doubleValue];
+		if (old != frame.size.height) element[@"font"] = @((old > 0 ? old : frame.size.height) / 1.2);
+	}
 	[self set:@"x" value:@((AGAIsLabel(element) ? CGRectGetMidX(frame) : frame.origin.x) - CGRectGetMidX(self.bounds)) of:element];
 	[self set:@"y" value:@(frame.origin.y) of:element];
 	[self set:@"w" value:@(frame.size.width) of:element];
@@ -2687,14 +2693,6 @@ static NSUInteger AGATransition(NSArray<NSArray *> *track, double time) {
 - (void)supersede:(NSSet *)keys of:(NSDictionary *)element {
 	if (![keys containsObject:@"w"] && ![keys containsObject:@"h"]) return;
 	NSMutableDictionary *live = [_live objectForKey:element], *running = [_animations objectForKey:element];
-	// an earlier font size sets a text box's height, so keep the box and let go of the font
-	if (live[@"font"] && ![keys containsObject:@"font"] && [element[@"type"] isEqual:@"text"]) {
-		CGSize size = [self frameOf:element].size;
-		live[@"w"] = @(size.width);
-		live[@"h"] = @(size.height);
-		[live removeObjectForKey:@"font"];
-		[running removeObjectForKey:@"font"];
-	}
 	// a square or circle has one side, the newest one counts
 	if (!AGALocksAspect(@{@"shape": [self read:@"shape" of:element] ?: @"rect"})) return;
 	for (NSString *side in @[@"w", @"h"]) {
