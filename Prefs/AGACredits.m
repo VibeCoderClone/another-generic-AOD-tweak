@@ -1,5 +1,6 @@
 #import "AGACredits.h"
 #import "AGADesignIcons.h"
+#import "Trophies/AGATrophyAlightMotion.h"
 #import "Trophies/AGATrophyLucide.h"
 #import "Trophies/AGATrophyLuaJIT.h"
 
@@ -57,11 +58,9 @@ static NSArray<NSArray *> *AGAThanks(void) {
 		@[@"LuaJIT", @"thanks-luajit", @"For running your scripts blazingly fast", @0x6f9ceb,
 			@""],
 		@[@"Alight Motion", @"thanks-alightmotion", @"For the timeline and keyframe ideas I happily \u201cborrowed\u201d", @0x5fc48a,
-			AGA_CUP AGA_STAND @"M 9.5 6.5 L 11 8 L 9.5 9.5 L 8 8 Z M 14.5 6.5 L 16 8 L 14.5 9.5 L 13 8 Z M 11 8 L 13 8"],
+			@""],
 		@[@"LastLook", @"thanks-lastlook", @"For showing what an Always On Display could look like", @0xc58be0,
 			AGA_CUP AGA_STAND @"M 8.5 8 C 10.5 5 13.5 5 15.5 8 C 13.5 11 10.5 11 8.5 8 Z M 13 8 C 13 8.55 12.55 9 12 9 C 11.45 9 11 8.55 11 8 C 11 7.45 11.45 7 12 7 C 12.55 7 13 7.45 13 8 Z"],
-		@[@"AlwaysLit", @"thanks-alwayslit", @"For the inspiration that kept the lights on", @0xf0d264,
-			AGA_CUP AGA_STAND @"M 13 5 C 11 5.3 9.5 6.8 9.5 8.5 C 9.5 10.4 11 11.8 13 11.8 C 14 11.8 14.8 11.5 15.3 11 C 12.5 11 11.5 7 13 5 Z"],
 		// code brackets for handles and a pen nib for a stem
 		@[@"Claude", @"thanks-claude", @"For helping with the design, the code and that screenshot bug", @0xd97757,
 			AGA_CUP @"M 5 5 L 1.5 8.5 L 5 12 M 19 5 L 22.5 8.5 L 19 12 M 10.5 14 L 10.5 18 L 12 20 L 13.5 18 L 13.5 14 M 10.5 18 L 13.5 18 M 7 20 L 10.5 20 M 13.5 20 L 17 20 L 17 22 L 7 22 L 7 20"],
@@ -108,6 +107,8 @@ static UIImage *AGAThanksIcon(NSString *file, CGFloat side) {
 	UIImage *cup;
 	if ([self.entry[0] isEqualToString:@"Lucide"]) {
 		cup = AGATrophyLucide(220, color);
+	} else if ([self.entry[0] isEqualToString:@"Alight Motion"]) {
+		cup = AGATrophyAlightMotion(220, color);
 	} else if ([self.entry[0] isEqualToString:@"LuaJIT"]) {
 		cup = AGATrophyLuaJIT(220, color);
 	} else {
