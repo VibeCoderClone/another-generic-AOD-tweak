@@ -339,8 +339,8 @@ static CGFloat AGAEdge(UIView *clip) {
 	[super layoutSubviews];
 	CGFloat width = self.bounds.size.width;
 	_play.frame = CGRectMake(width / 2 - 22, 8, 44, 44);
-	_undo.frame = CGRectMake(width / 2 - 114, 8, 44, 44);
-	_redo.frame = CGRectMake(width / 2 - 70, 8, 44, 44);
+	_undo.frame = CGRectMake(12, 8, 44, 44);
+	_redo.frame = CGRectMake(56, 8, 44, 44);
 	_settings.frame = CGRectMake(width - 56, 8, 44, 44);
 	_key.frame = CGRectMake(width - 104, 8, 44, 44);
 	_graph.frame = CGRectMake(width - 148, 8, 44, 44);
