@@ -1,6 +1,9 @@
 #import "AGAHUD.h"
 #import <Preferences/PSViewController.h>
 #import <sys/utsname.h>
+#import <AVFoundation/AVFoundation.h>
+#import <PhotosUI/PhotosUI.h>
+#import <ImageIO/ImageIO.h>
 #import "AGALog.h"
 #import "AGAShared.h"
 #import "AGALua.h"
@@ -9,24 +12,102 @@
 
 #pragma mark - Banner
 
+#define AGA_BANNER_DIR @"/var/mobile/Documents"
+
+// the photo or video picked in Settings, nil for the plain grey banner
+static NSString *AGABannerPath(void) {
+	NSString *name = AGAGet(@"banner", nil);
+	if (!name.length) return nil;
+	NSString *path = [AGA_BANNER_DIR stringByAppendingPathComponent:name];
+	return [NSFileManager.defaultManager fileExistsAtPath:path] ? path : nil;
+}
+
+static BOOL AGAIsMovie(NSString *path) {
+	return [@[@"mov", @"mp4", @"m4v"] containsObject:path.pathExtension.lowercaseString];
+}
+
 @interface AGABannerView : UIView
+- (void)reload;
+- (void)pause;
 @end
 
 @implementation AGABannerView {
 	CAGradientLayer *_fade;
+	UIImageView *_picture;
+	AVPlayerLayer *_movie;
+	AVQueuePlayer *_player;
+	AVPlayerLooper *_looper;
+	NSString *_shown;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
 	if ((self = [super initWithFrame:frame])) {
 		self.backgroundColor = AGAColor(0x2a2a2a);
 		self.isAccessibilityElement = YES;
 		self.accessibilityLabel = @"Preview banner";
+		self.clipsToBounds = YES;
+		_picture = [UIImageView new];
+		_picture.contentMode = UIViewContentModeScaleAspectFill;
+		[self addSubview:_picture];
+		_movie = [AVPlayerLayer new];
+		_movie.videoGravity = AVLayerVideoGravityResizeAspectFill;
+		[self.layer addSublayer:_movie];
 		_fade = [CAGradientLayer layer];
 		[self.layer addSublayer:_fade];
+		// video stops when Settings goes to the background
+		[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resume) name:UIApplicationDidBecomeActiveNotification object:nil];
 	}
 	return self;
 }
+- (void)reload {
+	NSString *path = AGABannerPath();
+	if (path == _shown || [path isEqual:_shown]) {
+		[self resume];
+		return;
+	}
+	_shown = path;
+	[_player pause];
+	_looper = nil;
+	_player = nil;
+	_movie.player = nil;
+	_picture.image = nil;
+	if (!path) return;
+	if (!AGAIsMovie(path)) {
+		_picture.image = [UIImage imageWithContentsOfFile:path];
+		return;
+	}
+	// only the picture track, so it can never interrupt music
+	AVURLAsset *asset = [AVURLAsset assetWithURL:[NSURL fileURLWithPath:path]];
+	AVAssetTrack *video = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+	if (!video) return;
+	AVMutableComposition *silent = [AVMutableComposition composition];
+	AVMutableCompositionTrack *track = [silent addMutableTrackWithMediaType:AVMediaTypeVideo preferredTrackID:kCMPersistentTrackID_Invalid];
+	NSError *error = nil;
+	if (![track insertTimeRange:video.timeRange ofTrack:video atTime:kCMTimeZero error:&error]) {
+		AGAError(@"cannot play banner: %@", error);
+		return;
+	}
+	track.preferredTransform = video.preferredTransform;
+	_player = [AVQueuePlayer new];
+	_player.muted = YES;
+	_player.preventsDisplaySleepDuringVideoPlayback = NO;
+	_looper = [AVPlayerLooper playerLooperWithPlayer:_player templateItem:[AVPlayerItem playerItemWithAsset:silent]];
+	_movie.player = _player;
+	[_player play];
+}
+- (void)pause {
+	[_player pause];
+}
+- (void)resume {
+	if (self.window) [_player play];
+}
+- (void)didMoveToWindow {
+	[super didMoveToWindow];
+	[self resume];
+}
 - (void)layoutSubviews {
 	[super layoutSubviews];
+	_picture.frame = self.bounds;
+	_movie.frame = self.bounds;
 	UIColor *page = [UIColor.systemGroupedBackgroundColor resolvedColorWithTraitCollection:self.traitCollection];
 	_fade.colors = @[(id)[page colorWithAlphaComponent:0].CGColor, (id)page.CGColor];
 	_fade.frame = CGRectMake(0, self.bounds.size.height * 0.55, self.bounds.size.width, self.bounds.size.height * 0.45);
@@ -160,7 +241,7 @@ static UIImage *AGARowIcon(NSString *name) {
 
 #pragma mark - Settings page
 
-@interface AGASettingsController : AGAPage <UITableViewDataSource, UITableViewDelegate>
+@interface AGASettingsController : AGAPage <UITableViewDataSource, UITableViewDelegate, PHPickerViewControllerDelegate>
 @end
 
 @implementation AGASettingsController {
@@ -179,7 +260,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	return 4;
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-	return [@[@3, @13, @2, @6][section] integerValue];
+	return [@[@4, @13, @2, @6][section] integerValue];
 }
 - (NSString *)headerForSection:(NSInteger)section {
 	return @[@"", @"Performance", @"Experimental", @"Get help"][section];
@@ -267,6 +348,7 @@ static UIImage *AGARowIcon(NSString *name) {
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
 	if (path.section == 0 && path.row == 1) return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"moon") title:@"Return to AOD after" subtitle:@"Idle time on the lock screen" key:@"returnAfter" format:@"%d s" min:5 max:300 fallback:10];
 	if (path.section == 0 && path.row == 2) return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"power") title:@"Turn off AOD after" subtitle:@"Screen off after this long, 0 is never" key:@"turnOffAfter" format:@"%d min" min:0 max:180 fallback:0];
+	if (path.section == 0 && path.row == 3) return [self bannerCell];
 	if (path.section == 0) return [self switchCell:@"Enabled" icon:AGARowIcon(@"power") subtitle:nil key:@"enabled" fallback:YES];
 	if (path.section == 1) {
 		switch (path.row) {
@@ -310,10 +392,14 @@ static UIImage *AGARowIcon(NSString *name) {
 	return cell;
 }
 - (BOOL)tableView:(UITableView *)table shouldHighlightRowAtIndexPath:(NSIndexPath *)path {
-	return (path.section == 3 && path.row < 4) || (path.section == 2 && path.row == 1);
+	return (path.section == 0 && path.row == 3) || (path.section == 3 && path.row < 4) || (path.section == 2 && path.row == 1);
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
 	[table deselectRowAtIndexPath:path animated:YES];
+	if (path.section == 0 && path.row == 3) {
+		[self chooseBanner:[table cellForRowAtIndexPath:path]];
+		return;
+	}
 	if (path.section == 2 && path.row == 1) {
 		[self runLuaTest];
 		return;
@@ -359,6 +445,80 @@ static UIImage *AGARowIcon(NSString *name) {
 		[self.navigationController pushViewController:viewer animated:YES];
 	}
 }
+- (UITableViewCell *)bannerCell {
+	UITableViewCell *cell = [[AGACell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+	NSString *path = AGABannerPath();
+	cell.textLabel.text = @"Banner";
+	cell.detailTextLabel.text = !path ? @"Default, tap to pick a photo or video" : AGAIsMovie(path) ? @"Your video" : @"Your photo";
+	cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
+	cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+	cell.imageView.image = AGARowIcon(@"image");
+	cell.imageView.tintColor = UIColor.labelColor;
+	cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+	cell.accessibilityTraits = UIAccessibilityTraitButton;
+	return cell;
+}
+- (void)chooseBanner:(UIView *)source {
+	if (!AGABannerPath()) {
+		[self pickBanner];
+		return;
+	}
+	UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+	[sheet addAction:[UIAlertAction actionWithTitle:@"Choose photo or video" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+		[self pickBanner];
+	}]];
+	[sheet addAction:[UIAlertAction actionWithTitle:@"Use default" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+		[self saveBanner:nil];
+	}]];
+	[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	sheet.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	sheet.view.tintColor = AGAColor(AGA_TEXT);
+	sheet.popoverPresentationController.sourceView = source;
+	sheet.popoverPresentationController.sourceRect = source.bounds;
+	[self presentViewController:sheet animated:YES completion:nil];
+}
+- (void)pickBanner {
+	PHPickerConfiguration *configuration = [PHPickerConfiguration new];
+	configuration.filter = [PHPickerFilter anyFilterMatchingSubfilters:@[PHPickerFilter.imagesFilter, PHPickerFilter.videosFilter]];
+	PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
+	picker.delegate = self;
+	picker.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	[self presentViewController:picker animated:YES completion:nil];
+}
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+	[picker dismissViewControllerAnimated:YES completion:nil];
+	NSItemProvider *item = results.firstObject.itemProvider;
+	if (!item) return;
+	BOOL movie = [item hasItemConformingToTypeIdentifier:@"public.movie"];
+	[item loadFileRepresentationForTypeIdentifier:movie ? @"public.movie" : @"public.image" completionHandler:^(NSURL *url, NSError *error) {
+		// the file is gone once this block returns, so copy it here
+		NSString *name = nil;
+		NSError *failed = error;
+		if (url) {
+			NSString *extension = url.pathExtension.length ? url.pathExtension : movie ? @"mov" : @"jpg";
+			NSString *wanted = [NSString stringWithFormat:@"agaodt_banner_%@.%@", NSUUID.UUID.UUIDString, extension];
+			NSURL *target = [NSURL fileURLWithPath:[AGA_BANNER_DIR stringByAppendingPathComponent:wanted]];
+			if ([NSFileManager.defaultManager copyItemAtURL:url toURL:target error:&failed]) name = wanted;
+		}
+		dispatch_async(dispatch_get_main_queue(), ^{
+			if (name) {
+				[self saveBanner:name];
+				return;
+			}
+			AGAError(@"cannot save banner: %@", failed);
+			UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Couldn't set banner" message:failed.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+			[alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+			[self presentViewController:alert animated:YES completion:nil];
+		});
+	}];
+}
+// nil goes back to the default, the old file is removed either way
+- (void)saveBanner:(NSString *)name {
+	NSString *old = AGABannerPath();
+	AGASet(@"banner", name);
+	if (old) [NSFileManager.defaultManager removeItemAtPath:old error:nil];
+	[_table reloadData];
+}
 // built in scripts only, so it runs even with Scripting off
 - (void)runLuaTest {
 	char *report = AGALuaSelfTest();
@@ -403,6 +563,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	UITableView *_table;
 	UIView *_footer;
 	UIStackView *_credits;
+	AGABannerView *_banner;
 }
 - (void)viewDidLoad {
 	[super viewDidLoad];
@@ -415,9 +576,9 @@ static UIImage *AGARowIcon(NSString *name) {
 
 	CGFloat height = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? 280 : 202;
 	UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, height + 8)];
-	AGABannerView *banner = [[AGABannerView alloc] initWithFrame:CGRectMake(0, 8, header.bounds.size.width, height)];
-	banner.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-	[header addSubview:banner];
+	_banner = [[AGABannerView alloc] initWithFrame:CGRectMake(0, 8, header.bounds.size.width, height)];
+	_banner.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+	[header addSubview:_banner];
 	_table.tableHeaderView = header;
 
 	UILabel *notice = [self footerLabel:@"(AI) Please notice that AI is heavily used while development this tweak, so if you are not comfortable with it. Im sowwy"];
@@ -444,6 +605,11 @@ static UIImage *AGARowIcon(NSString *name) {
 - (void)viewWillAppear:(BOOL)animated {
 	[super viewWillAppear:animated];
 	self.navigationItem.backButtonTitle = nil;
+	[_banner reload];
+}
+- (void)viewDidDisappear:(BOOL)animated {
+	[super viewDidDisappear:animated];
+	[_banner pause];
 }
 - (UILabel *)footerLabel:(NSString *)text {
 	UILabel *label = [UILabel new];
@@ -481,12 +647,12 @@ static UIImage *AGARowIcon(NSString *name) {
 	return 2;
 }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
-	return section ? nil : @"idk";
+	return section ? nil : @"Customize";
 }
 - (void)tableView:(UITableView *)table willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
-	// keep the text lowercase
+	// keep sentence case
 	UILabel *label = ((UITableViewHeaderFooterView *)view).textLabel;
-	label.text = section ? nil : @"idk";
+	label.text = section ? nil : @"Customize";
 	label.font = [UIFont systemFontOfSize:13];
 }
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
