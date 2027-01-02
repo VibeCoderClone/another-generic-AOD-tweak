@@ -192,6 +192,8 @@ static CGFloat AGABannerHeight(void) {
 @interface AGABannerEditor : AGAPage <UIGestureRecognizerDelegate>
 // as wide as the page that opened it, so the preview matches
 @property (nonatomic) CGFloat bannerWidth;
+// a new picture has to be placed, so there is no Cancel
+@property (nonatomic) BOOL required;
 @end
 
 @implementation AGABannerEditor {
@@ -200,7 +202,7 @@ static CGFloat AGABannerHeight(void) {
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	self.title = @"Move and resize";
-	self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(close)];
+	if (!self.required) self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(close)];
 	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(done)];
 	_banner = [AGABannerView new];
 	[_banner reload];
@@ -392,14 +394,28 @@ static UIImage *AGARowIcon(NSString *name) {
 	_table.delegate = self;
 	[self.view addSubview:_table];
 }
+// every section as its header and rows, move a row by moving its name
+- (NSArray<NSArray *> *)sections {
+	return @[
+		@[@"", @[@"enabled"]],
+		@[@"Appearance", @[@"banner", @"fadeToAOD", @"dim", @"antiBurnIn", @"hideAssistiveTouch"]],
+		@[@"Timing", @[@"returnAfter", @"turnOffAfter", @"quietHours", @"quietStart", @"quietEnd"]],
+		@[@"Power saving", @[@"lowerHz", @"lowerFps", @"lowPower", @"disableFaceID", @"pocketDetection", @"batteryCutoff"]],
+		@[@"Experimental", @[@"scripting", @"luaTest"]],
+		@[@"Get help", @[@"logging", @"viewLog", @"shareLog", @"sysinfo", @"wipeLog", @"cpuProfiler"]],
+	];
+}
+- (NSString *)rowAt:(NSIndexPath *)path {
+	return [self sections][path.section][1][path.row];
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
-	return 4;
+	return [self sections].count;
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-	return [@[@4, @13, @2, @6][section] integerValue];
+	return [[self sections][section][1] count];
 }
 - (NSString *)headerForSection:(NSInteger)section {
-	return @[@"", @"Performance", @"Experimental", @"Get help"][section];
+	return [self sections][section][0];
 }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
 	return section == 0 ? nil : [self headerForSection:section];
@@ -482,71 +498,62 @@ static UIImage *AGARowIcon(NSString *name) {
 	AGASet([key stringByAppendingString:@"Minute"], @(minutes % 60));
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
-	if (path.section == 0 && path.row == 1) return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"moon") title:@"Return to AOD after" subtitle:@"Idle time on the lock screen" key:@"returnAfter" format:@"%d s" min:5 max:300 fallback:10];
-	if (path.section == 0 && path.row == 2) return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"power") title:@"Turn off AOD after" subtitle:@"Screen off after this long, 0 is never" key:@"turnOffAfter" format:@"%d min" min:0 max:180 fallback:0];
-	if (path.section == 0 && path.row == 3) return [self bannerCell];
-	if (path.section == 0) return [self switchCell:@"Enabled" icon:AGARowIcon(@"power") subtitle:nil key:@"enabled" fallback:YES];
-	if (path.section == 1) {
-		switch (path.row) {
-			case 0: {
-				// a 60 Hz panel can't slow down, there this only limits how often it is redrawn
-				BOOL proMotion = UIScreen.mainScreen.maximumFramesPerSecond > 60;
-				return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"activity") title:@"Lower Hz" subtitle:proMotion ? @"Cap on AOD, screen minimum applies" : @"Redraw cap, panel stays 60 Hz, 60 is off" key:@"lowerHz" format:@"%d Hz" min:1 max:proMotion ? 120 : 60 fallback:proMotion ? 1 : 60];
-			}
-			case 1: return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"film") title:@"Lower FPS" subtitle:@"Redraw limit on AOD, 60 is off" key:@"lowerFps" format:@"%d fps" min:1 max:60 fallback:60];
-			case 2: return [self switchCell:@"Turn on Low Power Mode" icon:AGARowIcon(@"zap") subtitle:@"When on AOD" key:@"lowPower" fallback:NO];
-			case 3: return [self switchCell:@"Stop Face ID scanning" icon:AGARowIcon(@"scan-face") subtitle:@"When on AOD" key:@"disableFaceID" fallback:NO];
-			case 4: return [self switchCell:@"Hide AssistiveTouch" icon:AGARowIcon(@"circle-dot") subtitle:@"When on AOD" key:@"hideAssistiveTouch" fallback:YES];
-			case 5: return [self switchCell:@"Anti Burn-in™" icon:AGARowIcon(@"shield") subtitle:nil key:@"antiBurnIn" fallback:NO];
-			case 6: return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"sun-dim") title:@"Dim screen" subtitle:nil key:@"dim" format:@"%d%%" min:0 max:100 fallback:20];
-			case 7: return [self switchCell:@"Pocket detection" icon:AGARowIcon(@"smartphone") subtitle:@"Screen off when covered or face down" key:@"pocketDetection" fallback:NO];
-			case 8: return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"battery-low") title:@"Low battery cutoff" subtitle:@"No AOD below this level, 0 is off" key:@"batteryCutoff" format:@"%d%%" min:0 max:100 fallback:0];
-			case 9: return [self switchCell:@"Quiet hours" icon:AGARowIcon(@"moon") subtitle:@"No AOD during these hours" key:@"quietHours" fallback:NO];
-			case 10: return [self timeCell:@"Quiet from" icon:AGARowIcon(@"sunset") key:@"quietStart" fallback:23];
-			case 12: return [self switchCell:@"Fade into AOD" icon:AGARowIcon(@"moon") subtitle:@"Lock screen clock and widgets fade out" key:@"fadeToAOD" fallback:YES];
-			default: return [self timeCell:@"Quiet until" icon:AGARowIcon(@"sunrise") key:@"quietEnd" fallback:7];
-		}
+	NSString *row = [self rowAt:path];
+	if ([row isEqual:@"banner"]) return [self bannerCell];
+	if ([row isEqual:@"lowerHz"]) {
+		// a 60 Hz panel can't slow down, there this only limits how often it is redrawn
+		BOOL proMotion = UIScreen.mainScreen.maximumFramesPerSecond > 60;
+		return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"activity") title:@"Lower Hz" subtitle:proMotion ? @"Cap on AOD, screen minimum applies" : @"Redraw cap, panel stays 60 Hz, 60 is off" key:@"lowerHz" format:@"%d Hz" min:1 max:proMotion ? 120 : 60 fallback:proMotion ? 1 : 60];
 	}
-	if (path.section == 2 && path.row == 0) return [self switchCell:@"Scripting (Lua)" icon:AGARowIcon(@"code") subtitle:@"Run theme scripts from Property" key:@"scripting" fallback:NO];
-	if (path.section == 2) {
-		UITableViewCell *test = [[AGACell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-		test.textLabel.text = @"Run Lua quick test";
-		test.textLabel.textColor = UIColor.labelColor;
-		test.imageView.image = AGARowIcon(@"activity");
-		test.imageView.tintColor = UIColor.labelColor;
-		test.accessibilityTraits = UIAccessibilityTraitButton;
-		return test;
-	}
-	if (path.row == 5) return [self switchCell:@"CPU profiler" icon:AGARowIcon(@"cpu") subtitle:@"CPU and memory overlay, also on AOD" key:@"cpuProfiler" fallback:NO];
-	if (path.row == 4) return [self switchCell:@"Enable Logging" icon:AGARowIcon(@"scroll-text") subtitle:@"Verbose, for bug reports" key:@"logging" fallback:NO];
+	if ([row isEqual:@"enabled"]) return [self switchCell:@"Enabled" icon:AGARowIcon(@"power") subtitle:nil key:@"enabled" fallback:YES];
+	if ([row isEqual:@"fadeToAOD"]) return [self switchCell:@"Fade into AOD" icon:AGARowIcon(@"moon") subtitle:@"Lock screen clock and widgets fade out" key:@"fadeToAOD" fallback:YES];
+	if ([row isEqual:@"dim"]) return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"sun-dim") title:@"Dim screen" subtitle:nil key:@"dim" format:@"%d%%" min:0 max:100 fallback:20];
+	if ([row isEqual:@"antiBurnIn"]) return [self switchCell:@"Anti Burn-in™" icon:AGARowIcon(@"shield") subtitle:nil key:@"antiBurnIn" fallback:NO];
+	if ([row isEqual:@"hideAssistiveTouch"]) return [self switchCell:@"Hide AssistiveTouch" icon:AGARowIcon(@"circle-dot") subtitle:@"When on AOD" key:@"hideAssistiveTouch" fallback:YES];
+	if ([row isEqual:@"returnAfter"]) return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"moon") title:@"Return to AOD after" subtitle:@"Idle time on the lock screen" key:@"returnAfter" format:@"%d s" min:5 max:300 fallback:10];
+	if ([row isEqual:@"turnOffAfter"]) return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"power") title:@"Turn off AOD after" subtitle:@"Screen off after this long, 0 is never" key:@"turnOffAfter" format:@"%d min" min:0 max:180 fallback:0];
+	if ([row isEqual:@"quietHours"]) return [self switchCell:@"Quiet hours" icon:AGARowIcon(@"moon") subtitle:@"No AOD during these hours" key:@"quietHours" fallback:NO];
+	if ([row isEqual:@"quietStart"]) return [self timeCell:@"Quiet from" icon:AGARowIcon(@"sunset") key:@"quietStart" fallback:23];
+	if ([row isEqual:@"quietEnd"]) return [self timeCell:@"Quiet until" icon:AGARowIcon(@"sunrise") key:@"quietEnd" fallback:7];
+	if ([row isEqual:@"lowerFps"]) return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"film") title:@"Lower FPS" subtitle:@"Redraw limit on AOD, 60 is off" key:@"lowerFps" format:@"%d fps" min:1 max:60 fallback:60];
+	if ([row isEqual:@"lowPower"]) return [self switchCell:@"Turn on Low Power Mode" icon:AGARowIcon(@"zap") subtitle:@"When on AOD" key:@"lowPower" fallback:NO];
+	if ([row isEqual:@"disableFaceID"]) return [self switchCell:@"Stop Face ID scanning" icon:AGARowIcon(@"scan-face") subtitle:@"When on AOD" key:@"disableFaceID" fallback:NO];
+	if ([row isEqual:@"pocketDetection"]) return [self switchCell:@"Pocket detection" icon:AGARowIcon(@"smartphone") subtitle:@"Screen off when covered or face down" key:@"pocketDetection" fallback:NO];
+	if ([row isEqual:@"batteryCutoff"]) return [[AGASliderCell alloc] initWithIcon:AGARowIcon(@"battery-low") title:@"Low battery cutoff" subtitle:@"No AOD below this level, 0 is off" key:@"batteryCutoff" format:@"%d%%" min:0 max:100 fallback:0];
+	if ([row isEqual:@"scripting"]) return [self switchCell:@"Scripting (Lua)" icon:AGARowIcon(@"code") subtitle:@"Run theme scripts from Property" key:@"scripting" fallback:NO];
+	if ([row isEqual:@"logging"]) return [self switchCell:@"Enable Logging" icon:AGARowIcon(@"scroll-text") subtitle:@"Verbose, for bug reports" key:@"logging" fallback:NO];
+	if ([row isEqual:@"cpuProfiler"]) return [self switchCell:@"CPU profiler" icon:AGARowIcon(@"cpu") subtitle:@"CPU and memory overlay, also on AOD" key:@"cpuProfiler" fallback:NO];
+	// what is left are the rows that do something when tapped
+	NSDictionary *actions = @{@"luaTest": @[@"Run Lua quick test", @"activity"], @"viewLog": @[@"View verbose log", @"file-text"], @"shareLog": @[@"Dump log", @"share"], @"sysinfo": @[@"Dump sysinfo", @"cpu"], @"wipeLog": @[@"Wipe log", @"trash-2"]};
 	UITableViewCell *cell = [[AGACell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-	cell.textLabel.text = @[@"Dump log", @"Dump sysinfo", @"View verbose log", @"Wipe log"][path.row];
-	cell.imageView.image = AGARowIcon(@[@"share", @"cpu", @"file-text", @"trash-2"][path.row]);
+	cell.textLabel.text = actions[row][0];
 	cell.textLabel.textColor = UIColor.labelColor;
-	cell.imageView.tintColor = cell.textLabel.textColor;
+	cell.imageView.image = AGARowIcon(actions[row][1]);
+	cell.imageView.tintColor = UIColor.labelColor;
 	cell.accessibilityTraits = UIAccessibilityTraitButton;
 	return cell;
 }
 - (BOOL)tableView:(UITableView *)table shouldHighlightRowAtIndexPath:(NSIndexPath *)path {
-	return (path.section == 0 && path.row == 3) || (path.section == 3 && path.row < 4) || (path.section == 2 && path.row == 1);
+	return [@[@"banner", @"luaTest", @"viewLog", @"shareLog", @"sysinfo", @"wipeLog"] containsObject:[self rowAt:path]];
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
 	[table deselectRowAtIndexPath:path animated:YES];
-	if (path.section == 0 && path.row == 3) {
+	if (![self tableView:table shouldHighlightRowAtIndexPath:path]) return;
+	NSString *row = [self rowAt:path];
+	if ([row isEqual:@"banner"]) {
 		[self chooseBanner:[table cellForRowAtIndexPath:path]];
 		return;
 	}
-	if (path.section == 2 && path.row == 1) {
+	if ([row isEqual:@"luaTest"]) {
 		[self runLuaTest];
 		return;
 	}
-	if (path.section != 3 || path.row > 3) return;
-	if (path.row == 3) {
+	if ([row isEqual:@"wipeLog"]) {
 		[self confirmWipeLog];
 		return;
 	}
 	UIView *source = [table cellForRowAtIndexPath:path];
-	if (path.row == 1) {
+	if ([row isEqual:@"sysinfo"]) {
 		struct utsname system;
 		uname(&system);
 		NSString *info = [NSString stringWithFormat:@"Device: %s\niOS: %@\nTweak: %@\nEnabled: %@\nLower Hz: %@\nLow Power Mode: %@\nAnti Burn-in: %@\nDim: %@%%\nScreen max: %ld Hz\nLower FPS: %@\nStop Face ID: %@\nHide AssistiveTouch: %@\nPocket detection: %@\nBattery cutoff: %@%%\nQuiet hours: %@ (%02d:%02d to %02d:%02d)\nTurn off AOD after: %@ min\n",
@@ -568,7 +575,7 @@ static UIImage *AGARowIcon(NSString *name) {
 		alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 		alert.view.tintColor = AGAColor(AGA_TEXT);
 		[self presentViewController:alert animated:YES completion:nil];
-	} else if (path.row == 0) {
+	} else if ([row isEqual:@"shareLog"]) {
 		[self share:AGA_LOG_PATH from:source];
 	} else {
 		AGAPage *viewer = [AGAPage new];
@@ -601,7 +608,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	}
 	UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil message:nil preferredStyle:UIAlertControllerStyleActionSheet];
 	[sheet addAction:[UIAlertAction actionWithTitle:@"Move and resize" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-		[self editBanner];
+		[self editBanner:NO];
 	}]];
 	[sheet addAction:[UIAlertAction actionWithTitle:@"Choose photo or video" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
 		[self pickBanner];
@@ -616,8 +623,9 @@ static UIImage *AGARowIcon(NSString *name) {
 	sheet.popoverPresentationController.sourceRect = source.bounds;
 	[self presentViewController:sheet animated:YES completion:nil];
 }
-- (void)editBanner {
+- (void)editBanner:(BOOL)required {
 	AGABannerEditor *editor = [AGABannerEditor new];
+	editor.required = required;
 	editor.bannerWidth = self.view.bounds.size.width;
 	// full screen, so no swipe to go back or to dismiss fights the dragging
 	UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:editor];
@@ -634,9 +642,13 @@ static UIImage *AGARowIcon(NSString *name) {
 	[self presentViewController:picker animated:YES completion:nil];
 }
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
-	[picker dismissViewControllerAnimated:YES completion:nil];
 	NSItemProvider *item = results.firstObject.itemProvider;
-	if (!item) return;
+	// the picker has to be gone before the editor can open, so wait for it
+	[picker dismissViewControllerAnimated:YES completion:^{
+		if (item) [self importBanner:item];
+	}];
+}
+- (void)importBanner:(NSItemProvider *)item {
 	BOOL movie = [item hasItemConformingToTypeIdentifier:@"public.movie"];
 	[item loadFileRepresentationForTypeIdentifier:movie ? @"public.movie" : @"public.image" completionHandler:^(NSURL *url, NSError *error) {
 		// the file is gone once this block returns, so copy it here
@@ -651,6 +663,8 @@ static UIImage *AGARowIcon(NSString *name) {
 		dispatch_async(dispatch_get_main_queue(), ^{
 			if (name) {
 				[self saveBanner:name];
+				// not if the page was left while a big video was still loading
+				if (self.view.window) [self editBanner:YES];
 				return;
 			}
 			AGAError(@"cannot save banner: %@", failed);
