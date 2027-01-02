@@ -26,9 +26,18 @@ static BOOL AGAIsMovie(NSString *path) {
 	return [@[@"mov", @"mp4", @"m4v"] containsObject:path.pathExtension.lowercaseString];
 }
 
+static CGFloat AGABannerHeight(void) {
+	return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? 280 : 202;
+}
+
 @interface AGABannerView : UIView
 - (void)reload;
 - (void)pause;
+// moving and resizing the media, only kept after save
+- (void)dragBy:(CGPoint)move;
+- (void)zoomBy:(CGFloat)factor around:(CGPoint)point;
+- (void)reset;
+- (void)save;
 @end
 
 @implementation AGABannerView {
@@ -38,6 +47,11 @@ static BOOL AGAIsMovie(NSString *path) {
 	AVQueuePlayer *_player;
 	AVPlayerLooper *_looper;
 	NSString *_shown;
+	CGSize _media;
+	// 1 fills the banner
+	CGFloat _zoom;
+	// like CSS object-position, 0 to 1 on each axis
+	CGPoint _focus;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
 	if ((self = [super initWithFrame:frame])) {
@@ -59,6 +73,9 @@ static BOOL AGAIsMovie(NSString *path) {
 	return self;
 }
 - (void)reload {
+	_zoom = [AGAGet(@"bannerZoom", @1) doubleValue];
+	_focus = CGPointMake([AGAGet(@"bannerX", @0.5) doubleValue], [AGAGet(@"bannerY", @0.5) doubleValue]);
+	[self setNeedsLayout];
 	NSString *path = AGABannerPath();
 	if (path == _shown || [path isEqual:_shown]) {
 		[self resume];
@@ -70,9 +87,11 @@ static BOOL AGAIsMovie(NSString *path) {
 	_player = nil;
 	_movie.player = nil;
 	_picture.image = nil;
+	_media = CGSizeZero;
 	if (!path) return;
 	if (!AGAIsMovie(path)) {
 		_picture.image = [UIImage imageWithContentsOfFile:path];
+		_media = _picture.image.size;
 		return;
 	}
 	// only the picture track, so it can never interrupt music
@@ -87,12 +106,57 @@ static BOOL AGAIsMovie(NSString *path) {
 		return;
 	}
 	track.preferredTransform = video.preferredTransform;
+	// phone videos are often stored rotated
+	CGSize turned = CGSizeApplyAffineTransform(video.naturalSize, video.preferredTransform);
+	_media = CGSizeMake(fabs(turned.width), fabs(turned.height));
 	_player = [AVQueuePlayer new];
 	_player.muted = YES;
 	_player.preventsDisplaySleepDuringVideoPlayback = NO;
 	_looper = [AVPlayerLooper playerLooperWithPlayer:_player templateItem:[AVPlayerItem playerItemWithAsset:silent]];
 	_movie.player = _player;
 	[_player play];
+}
+- (CGRect)mediaRect {
+	CGSize box = self.bounds.size;
+	if (_media.width <= 0 || _media.height <= 0) return self.bounds;
+	CGFloat scale = MAX(box.width / _media.width, box.height / _media.height) * _zoom;
+	CGSize size = CGSizeMake(_media.width * scale, _media.height * scale);
+	return CGRectMake((box.width - size.width) * _focus.x, (box.height - size.height) * _focus.y, size.width, size.height);
+}
+// puts the media's top left corner as close to origin as it may go: no gaps while
+// it is bigger than the banner, fully inside while it is smaller
+- (void)place:(CGPoint)origin {
+	CGRect media = [self mediaRect];
+	CGFloat x = self.bounds.size.width - media.size.width, y = self.bounds.size.height - media.size.height;
+	_focus.x = fabs(x) < 0.5 ? 0.5 : MIN(MAX(origin.x, MIN(0, x)), MAX(0, x)) / x;
+	_focus.y = fabs(y) < 0.5 ? 0.5 : MIN(MAX(origin.y, MIN(0, y)), MAX(0, y)) / y;
+	[self setNeedsLayout];
+	[self layoutIfNeeded];
+}
+- (void)dragBy:(CGPoint)move {
+	CGPoint origin = [self mediaRect].origin;
+	[self place:CGPointMake(origin.x + move.x, origin.y + move.y)];
+}
+- (void)zoomBy:(CGFloat)factor around:(CGPoint)point {
+	if (_media.width <= 0 || _media.height <= 0 || CGRectIsEmpty(self.bounds)) return;
+	CGPoint origin = [self mediaRect].origin;
+	CGFloat wide = self.bounds.size.width / _media.width, tall = self.bounds.size.height / _media.height;
+	// smallest shows the whole picture
+	CGFloat zoom = MIN(MAX(_zoom * factor, MIN(wide, tall) / MAX(wide, tall)), 5);
+	CGFloat grow = zoom / _zoom;
+	_zoom = zoom;
+	// what is under the fingers stays there
+	[self place:CGPointMake(point.x - (point.x - origin.x) * grow, point.y - (point.y - origin.y) * grow)];
+}
+- (void)reset {
+	_zoom = 1;
+	_focus = CGPointMake(0.5, 0.5);
+	[self setNeedsLayout];
+}
+- (void)save {
+	AGASet(@"bannerZoom", @(_zoom));
+	AGASet(@"bannerX", @(_focus.x));
+	AGASet(@"bannerY", @(_focus.y));
 }
 - (void)pause {
 	[_player pause];
@@ -106,8 +170,13 @@ static BOOL AGAIsMovie(NSString *path) {
 }
 - (void)layoutSubviews {
 	[super layoutSubviews];
-	_picture.frame = self.bounds;
-	_movie.frame = self.bounds;
+	CGRect media = [self mediaRect];
+	// layers animate a new frame by default, which lags behind the fingers
+	[CATransaction begin];
+	[CATransaction setDisableActions:YES];
+	_picture.frame = media;
+	_movie.frame = media;
+	[CATransaction commit];
 	UIColor *page = [UIColor.systemGroupedBackgroundColor resolvedColorWithTraitCollection:self.traitCollection];
 	_fade.colors = @[(id)[page colorWithAlphaComponent:0].CGColor, (id)page.CGColor];
 	_fade.frame = CGRectMake(0, self.bounds.size.height * 0.55, self.bounds.size.width, self.bounds.size.height * 0.45);
@@ -115,6 +184,73 @@ static BOOL AGAIsMovie(NSString *path) {
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
 	[super traitCollectionDidChange:previous];
 	[self setNeedsLayout];
+}
+@end
+
+#pragma mark - Banner editor
+
+@interface AGABannerEditor : AGAPage <UIGestureRecognizerDelegate>
+// as wide as the page that opened it, so the preview matches
+@property (nonatomic) CGFloat bannerWidth;
+@end
+
+@implementation AGABannerEditor {
+	AGABannerView *_banner;
+}
+- (void)viewDidLoad {
+	[super viewDidLoad];
+	self.title = @"Move and resize";
+	self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(close)];
+	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(done)];
+	_banner = [AGABannerView new];
+	[_banner reload];
+	UILabel *hint = [UILabel new];
+	hint.text = @"Drag to move, pinch to resize";
+	hint.font = [UIFont systemFontOfSize:13];
+	hint.textColor = UIColor.secondaryLabelColor;
+	UIButton *reset = [UIButton buttonWithType:UIButtonTypeSystem];
+	[reset setTitle:@"Reset" forState:UIControlStateNormal];
+	[reset addTarget:_banner action:@selector(reset) forControlEvents:UIControlEventTouchUpInside];
+	for (UIView *view in @[_banner, hint, reset]) {
+		view.translatesAutoresizingMaskIntoConstraints = NO;
+		[self.view addSubview:view];
+	}
+	[NSLayoutConstraint activateConstraints:@[
+		[_banner.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:8],
+		[_banner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+		[_banner.widthAnchor constraintEqualToConstant:self.bannerWidth],
+		[_banner.heightAnchor constraintEqualToConstant:AGABannerHeight()],
+		[hint.topAnchor constraintEqualToAnchor:_banner.bottomAnchor constant:12],
+		[hint.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+		[reset.topAnchor constraintEqualToAnchor:hint.bottomAnchor constant:12],
+		[reset.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+	]];
+	// on the whole page, the banner alone is a small target for two fingers
+	UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragged:)];
+	UIPinchGestureRecognizer *pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinched:)];
+	for (UIGestureRecognizer *gesture in @[pan, pinch]) {
+		gesture.delegate = self;
+		[self.view addGestureRecognizer:gesture];
+	}
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+	return YES;
+}
+- (void)dragged:(UIPanGestureRecognizer *)pan {
+	[_banner dragBy:[pan translationInView:self.view]];
+	[pan setTranslation:CGPointZero inView:self.view];
+}
+- (void)pinched:(UIPinchGestureRecognizer *)pinch {
+	if (pinch.numberOfTouches < 2) return;
+	[_banner zoomBy:pinch.scale around:[pinch locationInView:_banner]];
+	pinch.scale = 1;
+}
+- (void)close {
+	[self dismissViewControllerAnimated:YES completion:nil];
+}
+- (void)done {
+	[_banner save];
+	[self close];
 }
 @end
 
@@ -449,7 +585,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	UITableViewCell *cell = [[AGACell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
 	NSString *path = AGABannerPath();
 	cell.textLabel.text = @"Banner";
-	cell.detailTextLabel.text = !path ? @"Default, tap to pick a photo or video" : AGAIsMovie(path) ? @"Your video" : @"Your photo";
+	cell.detailTextLabel.text = !path ? @"Default, tap to pick a photo or video" : AGAIsMovie(path) ? @"Your video, tap to move or change" : @"Your photo, tap to move or change";
 	cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
 	cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
 	cell.imageView.image = AGARowIcon(@"image");
@@ -464,6 +600,9 @@ static UIImage *AGARowIcon(NSString *name) {
 		return;
 	}
 	UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+	[sheet addAction:[UIAlertAction actionWithTitle:@"Move and resize" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+		[self editBanner];
+	}]];
 	[sheet addAction:[UIAlertAction actionWithTitle:@"Choose photo or video" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
 		[self pickBanner];
 	}]];
@@ -476,6 +615,15 @@ static UIImage *AGARowIcon(NSString *name) {
 	sheet.popoverPresentationController.sourceView = source;
 	sheet.popoverPresentationController.sourceRect = source.bounds;
 	[self presentViewController:sheet animated:YES completion:nil];
+}
+- (void)editBanner {
+	AGABannerEditor *editor = [AGABannerEditor new];
+	editor.bannerWidth = self.view.bounds.size.width;
+	// full screen, so no swipe to go back or to dismiss fights the dragging
+	UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:editor];
+	navigation.modalPresentationStyle = UIModalPresentationFullScreen;
+	navigation.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	[self presentViewController:navigation animated:YES completion:nil];
 }
 - (void)pickBanner {
 	PHPickerConfiguration *configuration = [PHPickerConfiguration new];
@@ -516,6 +664,8 @@ static UIImage *AGARowIcon(NSString *name) {
 - (void)saveBanner:(NSString *)name {
 	NSString *old = AGABannerPath();
 	AGASet(@"banner", name);
+	// a new picture starts centred
+	for (NSString *key in @[@"bannerZoom", @"bannerX", @"bannerY"]) AGASet(key, nil);
 	if (old) [NSFileManager.defaultManager removeItemAtPath:old error:nil];
 	[_table reloadData];
 }
@@ -574,7 +724,7 @@ static UIImage *AGARowIcon(NSString *name) {
 	_table.delegate = self;
 	[self.view addSubview:_table];
 
-	CGFloat height = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? 280 : 202;
+	CGFloat height = AGABannerHeight();
 	UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, height + 8)];
 	_banner = [[AGABannerView alloc] initWithFrame:CGRectMake(0, 8, header.bounds.size.width, height)];
 	_banner.autoresizingMask = UIViewAutoresizingFlexibleWidth;
